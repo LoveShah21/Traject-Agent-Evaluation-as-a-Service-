@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "traject-worker"
+version = "0.1.0"
+description = "Traject Asynchronous Evaluation and Ingestion Worker"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.0",
+    "asyncpg>=0.30.0",
+    "clickhouse-connect>=0.8.8",
+    "redis[hiredis]>=5.2.0",
+    "httpx>=0.28.0",
+    "traject-schemas",
+    "traject-trajectory",
+    "traject-evaluator-sdk",
+    "traject-regression"
+]

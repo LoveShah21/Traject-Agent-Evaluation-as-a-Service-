@@ -1,0 +1,1 @@
+"""Traject Worker application package."""

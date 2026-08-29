@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "traject-evaluator-sdk"
+version = "0.1.0"
+description = "Traject Evaluator Plugin SDK and Built-in Evaluator Interface"
+requires-python = ">=3.11"
+dependencies = [
+    "traject-schemas",
+    "traject-trajectory",
+    "pydantic>=2.9.0"
+]

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "traject-trajectory"
+version = "0.1.0"
+description = "Traject Trajectory Normalization, Reconstruction, and Matching"
+requires-python = ">=3.11"
+dependencies = [
+    "traject-schemas",
+    "pydantic>=2.9.0"
+]

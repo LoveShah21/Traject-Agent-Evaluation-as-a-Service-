@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "traject-reference-agent"
+version = "0.1.0"
+description = "Traject OTel-Instrumented Reference Agent"
+requires-python = ">=3.11"
+dependencies = [
+    "opentelemetry-api>=1.27.0",
+    "opentelemetry-sdk>=1.27.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.27.0",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.27.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.9.0"
+]
