@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy packages and app files
 COPY pyproject.toml .
 COPY packages/ packages/
+COPY apps/api/ apps/api/
 COPY apps/worker/ apps/worker/
 
 # Install editable packages and dependencies
@@ -18,6 +19,7 @@ RUN pip install --no-cache-dir -e ./packages/schemas \
     && pip install --no-cache-dir -e ./packages/trajectory \
     && pip install --no-cache-dir -e ./packages/evaluator-sdk \
     && pip install --no-cache-dir -e ./packages/regression \
+    && pip install --no-cache-dir -e ./apps/api \
     && pip install --no-cache-dir -e ./apps/worker
 
 CMD ["python", "-m", "worker.main"]

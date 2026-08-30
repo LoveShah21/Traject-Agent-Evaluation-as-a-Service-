@@ -12,6 +12,10 @@ services:
     volumes:
       - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00_init.sql:ro
       - ./infra/postgres/migrations/001_phase1_2_core_tracing.sql:/docker-entrypoint-initdb.d/01_migration.sql:ro
+      - ./infra/postgres/migrations/002_phase3_datasets.sql:/docker-entrypoint-initdb.d/02_migration.sql:ro
+      - ./infra/postgres/migrations/003_phase4_evaluation.sql:/docker-entrypoint-initdb.d/03_migration.sql:ro
+      - ./infra/postgres/migrations/004_phase5_regression.sql:/docker-entrypoint-initdb.d/04_migration.sql:ro
+      - ./infra/postgres/migrations/005_phase6_hardening_rbac.sql:/docker-entrypoint-initdb.d/05_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traject -d traject"]
@@ -32,12 +36,14 @@ services:
       CLICKHOUSE_PASSWORD: ""
     volumes:
       - ./infra/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./infra/clickhouse/users.xml:/etc/clickhouse-server/users.d/default-user.xml:ro
       - clickhouse_data:/var/lib/clickhouse/
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
       interval: 5s
-      timeout: 5s
-      retries: 5
+      timeout: 10s
+      retries: 15
+      start_period: 30s
 
   redis:
     image: redis:7-alpine
@@ -103,10 +109,11 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 5s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 15s
 
   worker:
     build:

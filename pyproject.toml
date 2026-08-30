@@ -29,6 +29,9 @@ dependencies = [
     "ruff>=0.7.0"
 ]
 
+[tool.setuptools]
+packages = []
+
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]

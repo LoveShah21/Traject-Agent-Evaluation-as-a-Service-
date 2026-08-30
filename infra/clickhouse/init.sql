@@ -43,4 +43,4 @@ CREATE TABLE IF NOT EXISTS traject.spans
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, agent_version_id, trace_id, timestamp)
-TTL timestamp + INTERVAL 90 DAY DELETE;
+TTL toDateTime(timestamp) + INTERVAL 90 DAY DELETE;

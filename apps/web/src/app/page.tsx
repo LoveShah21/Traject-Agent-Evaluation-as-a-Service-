@@ -1,35 +1,111 @@
-export default function Home() {
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Sidebar, NavTab } from "@/components/Sidebar";
+import { Header } from "@/components/Header";
+import { OverviewView } from "@/components/OverviewView";
+import { SessionExplorerView } from "@/components/SessionExplorerView";
+import { RunComparisonView } from "@/components/RunComparisonView";
+import { RegressionAlertsView } from "@/components/RegressionAlertsView";
+import { DatasetsView } from "@/components/DatasetsView";
+import { EvaluatorsView } from "@/components/EvaluatorsView";
+import {
+  api,
+  TraceRecord,
+  SessionRecord,
+  EvaluationRunRecord,
+  RegressionEventRecord,
+  DatasetRecord,
+} from "@/lib/api";
+
+export default function DashboardPage() {
+  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [traces, setTraces] = useState<TraceRecord[]>([]);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [runs, setRuns] = useState<EvaluationRunRecord[]>([]);
+  const [regressions, setRegressions] = useState<RegressionEventRecord[]>([]);
+  const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loadData = async () => {
+    setIsRefreshing(true);
+    try {
+      const [fetchedTraces, fetchedSessions, fetchedRuns, fetchedRegs, fetchedDatasets] =
+        await Promise.all([
+          api.getTraces(),
+          api.getSessions(),
+          api.getEvaluationRuns(),
+          api.getRegressions(),
+          api.getDatasets(),
+        ]);
+
+      setTraces(fetchedTraces);
+      setSessions(fetchedSessions);
+      setRuns(fetchedRuns);
+      setRegressions(fetchedRegs);
+      setDatasets(fetchedDatasets);
+    } catch (err) {
+      console.error("Error loading dashboard data:", err);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center p-12 text-center">
-      <div className="max-w-3xl space-y-6">
-        <div className="inline-flex items-center space-x-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-4 py-1.5 text-xs font-semibold text-indigo-400">
-          <span>v0.1.0 • Modular Monolith</span>
-        </div>
-        <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl text-white">
-          Traject
-        </h1>
-        <p className="text-xl text-slate-400">
-          Agent Evaluation-as-a-Service Platform. Continuous offline evaluation and SPC regression detection from OpenTelemetry traces.
-        </p>
-        <div className="flex justify-center gap-4 pt-4">
-          <a
-            href="http://localhost:8000/docs"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-medium text-white hover:bg-indigo-500 transition"
-          >
-            API Documentation
-          </a>
-          <a
-            href="http://localhost:8000/health"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-lg border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-medium text-slate-300 hover:bg-slate-800 transition"
-          >
-            Health Probe
-          </a>
-        </div>
+    <div className="min-h-screen bg-[#090d16] text-slate-100 flex">
+      {/* Sidebar Navigation */}
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        alertCount={regressions.filter((r) => !r.acknowledged).length}
+      />
+
+      {/* Main Content Area */}
+      <div className="flex-1 ml-64 flex flex-col min-w-0">
+        <Header
+          onRefresh={loadData}
+          isRefreshing={isRefreshing}
+          onTriggerRun={() => setActiveTab("comparison")}
+        />
+
+        <main className="flex-1 p-8 max-w-7xl w-full mx-auto">
+          {activeTab === "overview" && (
+            <OverviewView
+              traces={traces}
+              runs={runs}
+              regressions={regressions}
+              onNavigateTab={setActiveTab}
+            />
+          )}
+
+          {activeTab === "sessions" && (
+            <SessionExplorerView sessions={sessions} />
+          )}
+
+          {activeTab === "comparison" && (
+            <RunComparisonView runs={runs} />
+          )}
+
+          {activeTab === "regressions" && (
+            <RegressionAlertsView
+              regressions={regressions}
+              onRefresh={loadData}
+            />
+          )}
+
+          {activeTab === "datasets" && (
+            <DatasetsView datasets={datasets} />
+          )}
+
+          {activeTab === "evaluators" && (
+            <EvaluatorsView />
+          )}
+        </main>
       </div>
-    </main>
+    </div>
   );
 }

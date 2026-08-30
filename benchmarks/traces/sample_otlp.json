@@ -1,0 +1,183 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "traject-reference-agent"
+            }
+          },
+          {
+            "key": "service.version",
+            "value": {
+              "stringValue": "v1.0.0"
+            }
+          },
+          {
+            "key": "traject.project_id",
+            "value": {
+              "stringValue": "00000000-0000-0000-0000-000000000001"
+            }
+          },
+          {
+            "key": "traject.agent_version_id",
+            "value": {
+              "stringValue": "00000000-0000-0000-0000-000000000001"
+            }
+          },
+          {
+            "key": "traject.session_id",
+            "value": {
+              "stringValue": "00000000-0000-0000-0000-000000000101"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "agent_tracer",
+            "version": "0.1.0"
+          },
+          "spans": [
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "00f067aa0ba902b7",
+              "name": "agent.session",
+              "kind": 1,
+              "startTimeUnixNano": "1724930000000000000",
+              "endTimeUnixNano": "1724930002000000000",
+              "attributes": [
+                {
+                  "key": "traject.event_type",
+                  "value": {
+                    "stringValue": "AGENT_DECISION"
+                  }
+                },
+                {
+                  "key": "traject.case_id",
+                  "value": {
+                    "stringValue": "booking_standard"
+                  }
+                },
+                {
+                  "key": "actor",
+                  "value": {
+                    "stringValue": "agent"
+                  }
+                },
+                {
+                  "key": "output.text",
+                  "value": {
+                    "stringValue": "The total price is $950 including policy baggage excess fee."
+                  }
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "5fb397be34d23b0f",
+              "parentSpanId": "00f067aa0ba902b7",
+              "name": "tool.web_search",
+              "kind": 3,
+              "startTimeUnixNano": "1724930000200000000",
+              "endTimeUnixNano": "1724930000500000000",
+              "attributes": [
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "web_search"
+                  }
+                },
+                {
+                  "key": "tool.arguments",
+                  "value": {
+                    "stringValue": "{\"query\": \"flights Paris to Tokyo\"}"
+                  }
+                },
+                {
+                  "key": "tool.result",
+                  "value": {
+                    "stringValue": "{\"flight\": \"AF276\", \"base_price\": 800}"
+                  }
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "6fc498ce45e34c10",
+              "parentSpanId": "00f067aa0ba902b7",
+              "name": "tool.retrieval",
+              "kind": 3,
+              "startTimeUnixNano": "1724930000600000000",
+              "endTimeUnixNano": "1724930000900000000",
+              "attributes": [
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "retrieval"
+                  }
+                },
+                {
+                  "key": "tool.arguments",
+                  "value": {
+                    "stringValue": "{\"collection\": \"flight_policies\"}"
+                  }
+                },
+                {
+                  "key": "tool.result",
+                  "value": {
+                    "stringValue": "{\"excess_bag_fee\": 75}"
+                  }
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "7ad509df56f45d21",
+              "parentSpanId": "00f067aa0ba902b7",
+              "name": "tool.calculator",
+              "kind": 3,
+              "startTimeUnixNano": "1724930001000000000",
+              "endTimeUnixNano": "1724930001200000000",
+              "attributes": [
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "calculator"
+                  }
+                },
+                {
+                  "key": "tool.arguments",
+                  "value": {
+                    "stringValue": "{\"expression\": \"800 + (2 * 75)\"}"
+                  }
+                },
+                {
+                  "key": "tool.result",
+                  "value": {
+                    "stringValue": "{\"result\": 950}"
+                  }
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

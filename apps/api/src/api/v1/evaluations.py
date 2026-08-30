@@ -1,0 +1,112 @@
+from typing import Any, Dict, List, Optional
+from uuid import UUID
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+from api.services.evaluation_service import evaluation_service
+
+router = APIRouter()
+
+
+class CreateEvaluatorRequest(BaseModel):
+    project_id: UUID
+    name: str
+    evaluator_type: str
+    description: Optional[str] = None
+    is_builtin: bool = False
+
+
+class CreateEvaluatorVersionRequest(BaseModel):
+    version: int
+    code_ref: Optional[str] = None
+    config: Dict[str, Any] = Field(default_factory=dict)
+    prompt_template: Optional[str] = None
+    rubric: Optional[Dict[str, Any]] = None
+    model_provider: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+class EvaluatorRunConfig(BaseModel):
+    evaluator_version_id: UUID
+    evaluator_type: Optional[str] = "trajectory_match"
+    code_ref: Optional[str] = None
+    weight: float = 1.0
+    config: Dict[str, Any] = Field(default_factory=dict)
+
+
+class TriggerEvaluationRunRequest(BaseModel):
+    project_id: UUID
+    dataset_version_id: UUID
+    agent_version_id: UUID
+    name: Optional[str] = None
+    trigger: str = "MANUAL"
+    evaluators: List[EvaluatorRunConfig]
+
+
+@router.post("/evaluators")
+async def create_evaluator(req: CreateEvaluatorRequest):
+    """Creates a custom evaluator definition."""
+    evaluator = await evaluation_service.create_evaluator(
+        project_id=req.project_id,
+        name=req.name,
+        evaluator_type=req.evaluator_type,
+        description=req.description,
+        is_builtin=req.is_builtin
+    )
+    return evaluator
+
+
+@router.post("/evaluators/{evaluator_id}/versions")
+async def create_evaluator_version(evaluator_id: UUID, req: CreateEvaluatorVersionRequest):
+    """Publishes a new immutable evaluator version with configuration or rubric."""
+    version = await evaluation_service.create_evaluator_version(
+        evaluator_id=evaluator_id,
+        version=req.version,
+        code_ref=req.code_ref,
+        config=req.config,
+        prompt_template=req.prompt_template,
+        rubric=req.rubric,
+        model_provider=req.model_provider,
+        model_name=req.model_name
+    )
+    return version
+
+
+@router.post("/evaluation-runs")
+async def trigger_evaluation_run(req: TriggerEvaluationRunRequest):
+    """Triggers an immutable evaluation run against a dataset version with weighted composite evaluators."""
+    eval_configs = [e.model_dump() for e in req.evaluators]
+    run = await evaluation_service.trigger_evaluation_run(
+        project_id=req.project_id,
+        dataset_version_id=req.dataset_version_id,
+        agent_version_id=req.agent_version_id,
+        evaluator_configs=eval_configs,
+        name=req.name,
+        trigger=req.trigger
+    )
+    return run
+
+
+@router.get("/evaluation-runs")
+async def list_evaluation_runs(
+    project_id: Optional[UUID] = Query(None),
+    agent_version_id: Optional[UUID] = Query(None)
+):
+    """Lists evaluation runs."""
+    runs = await evaluation_service.list_runs(project_id=project_id, agent_version_id=agent_version_id)
+    return {"runs": runs, "count": len(runs)}
+
+
+@router.get("/evaluation-runs/{run_id}")
+async def get_evaluation_run(run_id: str):
+    """Gets evaluation run status and composite score."""
+    run = await evaluation_service.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail=f"Evaluation run '{run_id}' not found")
+    return run
+
+
+@router.get("/evaluation-runs/{run_id}/results")
+async def get_evaluation_run_results(run_id: str):
+    """Gets granular case evaluation results and structured evidence diffs."""
+    results = await evaluation_service.get_run_results(run_id)
+    return {"results": results, "count": len(results)}

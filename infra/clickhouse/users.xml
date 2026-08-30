@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Allow default user with no password for local/dev use -->
+<clickhouse>
+    <users>
+        <default>
+            <password></password>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <profile>default</profile>
+            <quota>default</quota>
+            <access_management>1</access_management>
+        </default>
+    </users>
+</clickhouse>
