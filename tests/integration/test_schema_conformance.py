@@ -6,7 +6,6 @@ Deviations that are intentional are documented in docs/DECISIONS.md (Decision
 """
 import httpx
 import pytest
-
 from _settings import CLICKHOUSE_URL
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
