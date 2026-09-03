@@ -1,0 +1,10 @@
+# The web build context is apps/web, so the repository-root .dockerignore does
+# not apply here. node_modules must be excluded: the Dockerfile installs its own
+# and host symlinks break the build ("invalid file request .bin/acorn").
+node_modules
+.next
+out
+build
+npm-debug.log*
+.env
+.env.local
