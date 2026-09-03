@@ -13,6 +13,7 @@ from traject_schemas.serialization import json_dumps
 from traject_trajectory.reconstruction import SessionTrajectory
 
 from api.core.database import db_manager
+from api.core.metrics import evaluation_duration, evaluator_runs, judge_latency
 from api.services.dataset_service import dataset_service
 from api.services.trace_service import trace_service
 
@@ -372,7 +373,26 @@ class EvaluationService:
                     "constraints": case.get("constraints")
                 }
 
-                eval_result = await evaluator_instance.evaluate(trajectory, reference=ref_payload)
+                try:
+                    eval_result = await evaluator_instance.evaluate(
+                        trajectory, reference=ref_payload
+                    )
+                except Exception as e:
+                    evaluator_runs.labels(evaluator=str(code_ref), outcome="error").inc()
+                    logger.error(
+                        f"Evaluator '{code_ref}' raised on case '{case_key}': {e}",
+                        exc_info=True,
+                    )
+                    raise
+
+                evaluator_runs.labels(
+                    evaluator=str(code_ref), outcome=eval_result.status.value.lower()
+                ).inc()
+                grader = (eval_result.metadata or {}).get("grader")
+                if grader:
+                    judge_latency.labels(grader=str(grader)).observe(
+                        (eval_result.duration_ms or 0) / 1000.0
+                    )
                 case_scores.append(eval_result.score)
                 if is_required and eval_result.status == ResultStatus.FAILED:
                     failed_required_cases.add(case_key)
@@ -443,6 +463,17 @@ class EvaluationService:
         overall_score = round(overall_score, 4)
 
         end_time = datetime.now(timezone.utc)
+        evaluation_duration.observe((end_time - start_time).total_seconds())
+        logger.info(
+            "Evaluation run completed",
+            extra={
+                "run_id": str(run_id),
+                "agent_version_id": str(agent_version_id),
+                "dataset_version_id": str(dataset_version_id),
+                "overall_score": overall_score,
+                "case_count": len(cases),
+            },
+        )
 
         # Mark run COMPLETED (Immutable once written per PRD §8)
         if db_manager.pg_pool:

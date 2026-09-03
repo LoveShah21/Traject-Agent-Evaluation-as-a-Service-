@@ -1,6 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from api.config import settings
 from api.core.database import db_manager
+from api.core.metrics import REGISTRY, refresh_queue_lag
 from api.services.storage_service import storage_service
 
 router = APIRouter()
@@ -55,3 +58,18 @@ async def readiness_check():
         "status": "ready" if is_ready else "degraded",
         "checks": checks
     }
+
+
+@router.get("/metrics", include_in_schema=False)
+async def metrics():
+    """Prometheus scrape endpoint (SYSTEM_DESIGN.md §16).
+
+    Left unauthenticated alongside the health probes so a scraper inside the
+    cluster can reach it; restrict it at the ingress rather than here.
+    """
+    await refresh_queue_lag(
+        db_manager.redis_client,
+        settings.REDIS_STREAM_KEY,
+        settings.REDIS_CONSUMER_GROUP,
+    )
+    return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)

@@ -14,6 +14,18 @@ from .spc import (
     compute_spc_limits,
     evaluate_spc_rules,
 )
+from .statistics import (
+    ComparisonResult,
+    ConfidenceInterval,
+    ScoreDistribution,
+    bootstrap_delta_ci,
+    bootstrap_mean_ci,
+    cohens_d,
+    collect_case_scores,
+    compare_runs,
+    summarize_scores,
+    welch_p_value,
+)
 
 __all__ = [
     "SPCMetrics",
@@ -26,4 +38,14 @@ __all__ = [
     "generate_evaluation_report",
     "detect_regression",
     "RegressionResult",
+    "ComparisonResult",
+    "ConfidenceInterval",
+    "ScoreDistribution",
+    "bootstrap_delta_ci",
+    "bootstrap_mean_ci",
+    "cohens_d",
+    "collect_case_scores",
+    "compare_runs",
+    "summarize_scores",
+    "welch_p_value",
 ]

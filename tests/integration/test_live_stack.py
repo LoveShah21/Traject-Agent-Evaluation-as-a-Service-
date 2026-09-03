@@ -526,3 +526,128 @@ async def test_rbac_is_enforced_by_the_running_api(
     schema = res.json()
     assert "TrajectApiKey" in schema["components"]["securitySchemes"]
     assert schema["paths"]["/api/v1/datasets"]["get"]["security"]
+
+
+# ── SYSTEM_DESIGN §16: platform metrics ─────────────────────────────────────
+
+async def test_metrics_endpoint_publishes_the_named_platform_metrics(
+    anonymous_client, engineer_client, pg
+):
+    """The metrics §16 names must exist and move when the platform does work."""
+    provisioned = await provision_project(engineer_client, "metrics")
+    project_id = provisioned["project_id"]
+    agent_version_id = provisioned["versions"][0]
+
+    trace_id = emit_trace(project_id, agent_version_id, "booking_001", FULL_PLAN)
+    await wait_for(
+        lambda: pg.fetchrow("SELECT 1 FROM tracing.sessions WHERE trace_id = $1;", trace_id),
+        lambda row: row is not None,
+    )
+
+    res = await anonymous_client.get("/metrics")
+    assert res.status_code == 200
+    assert "text/plain" in res.headers["content-type"]
+    body = res.text
+
+    for metric in [
+        "traject_traces_ingested_total",
+        "traject_spans_ingested_total",
+        "traject_ingestion_errors_total",
+        "traject_queue_lag",
+        "traject_evaluation_duration_seconds",
+        "traject_evaluator_runs_total",
+        "traject_judge_latency_seconds",
+        "traject_regressions_detected_total",
+        "traject_alerts_dispatched_total",
+    ]:
+        assert metric in body, f"{metric} is not published"
+
+    # The counter for this project must reflect the trace just ingested.
+    marker = f'traject_traces_ingested_total{{project_id="{project_id}"}}'
+    line = next((ln for ln in body.splitlines() if ln.startswith(marker)), None)
+    assert line is not None, f"no ingestion counter for project {project_id}"
+    assert float(line.split()[-1]) >= 1.0
+
+
+async def test_regression_event_carries_the_statistical_comparison(
+    engineer_client, pg, webhook_recorder
+):
+    """SYSTEM_DESIGN §12 / FR-09: bootstrap CIs, p-value and pass-rate delta."""
+    provisioned = await provision_project(engineer_client, "stats")
+    project_id = provisioned["project_id"]
+    healthy_version, degraded_version = provisioned["versions"]
+
+    case_keys = [f"case_{i}" for i in range(1, 6)]
+    for case_key in case_keys:
+        emit_trace(project_id, healthy_version, case_key, FULL_PLAN)
+        emit_trace(project_id, degraded_version, case_key, DEGRADED_PLAN)
+
+    found = await wait_for(
+        lambda: pg.fetchval(
+            "SELECT count(*) FROM tracing.sessions WHERE project_id = $1;",
+            uuid.UUID(project_id),
+        ),
+        lambda count: (count or 0) >= 2 * len(case_keys),
+    )
+    assert found and found >= 2 * len(case_keys), "not every case produced a session"
+
+    res = await engineer_client.post(
+        "/api/v1/datasets", json={"project_id": project_id, "name": "Stats Suite"}
+    )
+    dataset_id = res.json()["id"]
+    res = await engineer_client.post(
+        f"/api/v1/datasets/{dataset_id}/versions",
+        json={
+            "version": 1,
+            "cases": [
+                {
+                    "case_key": case_key,
+                    "input": BOOKING_INPUT,
+                    "expected_trajectory": [
+                        {"tool": "web_search"}, {"tool": "retrieval"}, {"tool": "calculator"}
+                    ],
+                }
+                for case_key in case_keys
+            ],
+        },
+    )
+    dataset_version_id = res.json()["id"]
+    evaluator_version_id = await create_evaluator(engineer_client, project_id)
+
+    for index in range(3):
+        baseline = await run_evaluation(
+            engineer_client, project_id, dataset_version_id, healthy_version,
+            evaluator_version_id, f"Stats baseline {index + 1}",
+        )
+        assert baseline["overall_score"] == 1.0
+
+    candidate = await run_evaluation(
+        engineer_client, project_id, dataset_version_id, degraded_version,
+        evaluator_version_id, "Stats candidate",
+    )
+    assert candidate["is_regression"] is True
+
+    event = await pg.fetchrow(
+        "SELECT * FROM regression.regression_events WHERE evaluation_run_id = $1;",
+        uuid.UUID(candidate["id"]),
+    )
+    assert event is not None
+    assert event["p_value"] is not None, "Welch t-test result was not persisted"
+    assert event["confidence_lower"] is not None
+    assert event["confidence_upper"] is not None
+    assert float(event["confidence_upper"]) < 0, (
+        "the bootstrap interval for a real drop should exclude zero"
+    )
+    assert "welch_t_test" in event["detection_method"]
+
+    report = (await engineer_client.get(f"/api/v1/reports/{candidate['id']}")).json()
+    stats = report["summary"]["statistics"]
+    assert stats["method"] == "bootstrap+welch_t"
+    assert stats["baseline"]["count"] == len(case_keys)
+    assert stats["candidate"]["count"] == len(case_keys)
+    assert stats["baseline"]["pass_rate"] == 1.0
+    assert stats["candidate"]["pass_rate"] == 0.0
+    assert stats["pass_rate_delta"] == -1.0
+    assert stats["is_statistically_significant"] is True
+    assert stats["is_practically_significant"] is True
+    assert stats["mean_delta_ci"]["resamples"] == 2000

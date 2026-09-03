@@ -13,6 +13,7 @@ from traject_trajectory.reconstruction import reconstruct_trajectory
 
 from api.config import settings
 from api.core.database import db_manager
+from api.core.metrics import ingestion_errors, spans_ingested, traces_ingested
 from api.services.project_service import project_service
 
 logger = logging.getLogger("traject.services.trace")
@@ -36,6 +37,11 @@ class TraceService:
             }
 
         trace_ids = list({s["trace_id"] for s in flat_spans if s.get("trace_id")})
+        project_label = self._resolve_tag_uuid(
+            flat_spans, "traject.project_id", project_service.DEFAULT_PROJECT_ID
+        )
+        traces_ingested.labels(project_id=str(project_label)).inc(len(trace_ids))
+        spans_ingested.labels(project_id=str(project_label)).inc(len(flat_spans))
 
         # 1. Enqueue to Redis Stream if available
         if db_manager.redis_client:
@@ -46,6 +52,7 @@ class TraceService:
                     maxlen=10000
                 )
             except Exception as e:
+                ingestion_errors.labels(stage="enqueue").inc()
                 logger.warning(f"Failed to enqueue to Redis stream: {e}")
 
         # 2. Process and store spans into ClickHouse and PostgreSQL
@@ -217,6 +224,7 @@ class TraceService:
                 db_manager.ch_client.insert("spans", rows_to_insert, column_names=column_names)
                 logger.info(f"Inserted {len(rows_to_insert)} spans into ClickHouse")
             except Exception as e:
+                ingestion_errors.labels(stage="clickhouse_insert").inc()
                 logger.error(f"Error inserting spans into ClickHouse: {e}")
 
         # In-memory store fallback
@@ -287,7 +295,19 @@ class TraceService:
                                 UPDATE tracing.traces SET session_id = $1 WHERE trace_id = $2;
                             """, session_id, trace_id)
                 except Exception as e:
+                    ingestion_errors.labels(stage="postgres_persist").inc()
                     logger.error(f"Error persisting trace/session to PostgreSQL: {e}")
+
+            logger.info(
+                "Trace normalized",
+                extra={
+                    "project_id": str(project_id),
+                    "agent_version_id": str(agent_version_id),
+                    "trace_id": trace_id,
+                    "session_id": str(session_id),
+                    "span_count": len(trace_spans),
+                },
+            )
 
             # Memory fallback record
             _MEM_TRACES[trace_id] = {

@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from api.core.database import db_manager
+from api.core.metrics import alerts_dispatched
 
 logger = logging.getLogger("traject.services.notifications")
 
@@ -125,6 +126,8 @@ class NotificationService:
                     )
                 except Exception as e:
                     logger.error(f"Failed to dispatch alert to {target_url}: {e}")
+
+                alerts_dispatched.labels(kind=kind, status=status).inc()
 
                 # Record dispatch in DB
                 if db_manager.pg_pool:

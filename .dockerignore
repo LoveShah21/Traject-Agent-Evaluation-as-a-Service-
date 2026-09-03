@@ -1,0 +1,20 @@
+# Keep the build context small and free of host-generated artifacts. Without
+# this, apps/web/node_modules alone adds ~500MB and its symlinks break the
+# build ("invalid file request .bin/json5").
+.git
+.github
+**/node_modules
+**/.next
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+.venv
+venv
+.pytest_cache
+.ruff_cache
+.mypy_cache
+htmlcov
+.coverage
+*.log
+.env
+.env.local

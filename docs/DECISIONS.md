@@ -143,3 +143,31 @@ service instead of MinIO; no code change is required.
 - `regression_events.effect_size` and `p_value` remain NULL. The Welch t-test in `packages/regression/src/traject_regression/engine.py` computes them but is not on the live path, and bootstrap confidence intervals from `SYSTEM_DESIGN.md` §12 are not implemented. Tracked in Decision 004.
 - Migrations are applied by `docker-entrypoint-initdb.d`, which only runs on a **fresh** volume. There is no migration runner for an existing database; applying `00N_*.sql` to a running deployment is currently manual.
 - **Status**: Accepted.
+
+---
+
+## Decision 008: LLM Judge — Provider-Backed, With an Honest Deterministic Fallback
+- **Date**: 2026-09-03
+- **Context**: The audit found that `LLMJudgeEvaluator` never called any model. It scored sessions with keyword heuristics while reporting `judge_model: "openai/gpt-4o-mini"` in result metadata — a claim the code could not support. FR-07 asks for "rubric-based structured judgement".
+- **Decision**: Implement the real provider path *and* label the fallback truthfully.
+  - `_grade_with_provider()` calls Anthropic Messages or OpenAI Chat Completions over HTTP with the rendered rubric prompt, and `_parse_grade()` extracts the structured `{score, confidence, rationale, criterion_scores}` object.
+  - The provider is used when an API key is present — from the evaluator version's `config.api_key`, or `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
+  - With no key, or if the call or parse fails, the evaluator falls back to the deterministic rubric heuristic and records `grader: "heuristic"`, `is_model_graded: false`, `judge_model: "heuristic/deterministic-rubric"`. It never names a model that was not called.
+  - `judge_latency_ms` is recorded per result and exported as the `traject_judge_latency_seconds` histogram, labelled by grader (SYSTEM_DESIGN §16).
+- **Verification status**: the fallback labelling and the grade parser are covered by tests. **The provider call path has not been executed against a real provider** — no API key is available in this environment. FR-07 is therefore reported as built-but-not-verified-live, not verified.
+- **Deviation**: SYSTEM_DESIGN §15 requires LLM keys to live in a secret manager. They are currently read from process environment variables, which is acceptable when the platform runs under a secret-injection mechanism (the Kubernetes manifests use a Secret) but is not itself a secret manager integration.
+- **Status**: Accepted.
+
+---
+
+## Decision 009: Statistical Comparison and Platform Metrics
+- **Date**: 2026-09-03
+- **Context**: Two gaps recorded as outstanding in Decision 004 and by the audit: `SYSTEM_DESIGN.md` §12 specifies "mean/median delta with bootstrap confidence intervals; pass-rate comparison ... both statistical and practical significance", and PRD FR-09 asks for "distributions and confidence intervals" — none of which existed on the live path, leaving `regression_events.effect_size` and `p_value` permanently NULL. §16 names seven platform metrics, none of which were published.
+- **Decision**:
+  - `packages/regression/src/traject_regression/statistics.py` adds per-run distributions (mean, median, std dev, quartiles, min/max, pass rate), bootstrap percentile confidence intervals for both the candidate mean and the baseline-to-candidate delta, Welch's t-test, and Cohen's d. `regression_service` now computes these from per-case scores and persists `effect_size`, `p_value`, `confidence_lower` and `confidence_upper` on every regression event, and attaches the full comparison to the report's `statistics` block.
+  - The bootstrap uses a **fixed seed**, so a run's reported interval is reproducible. An evaluation platform that reports a different confidence interval each time it is asked the same question is not auditable (FR-14).
+  - `cohens_d` returns **None**, not 0.0, when the pooled standard deviation is zero. A zero pooled spread with different means is an infinite standardised difference; reporting 0.0 would read as "no effect", the opposite of the truth.
+  - `apps/api/src/api/core/metrics.py` publishes §16's metrics at `GET /metrics` in Prometheus format: `traject_traces_ingested_total`, `traject_spans_ingested_total`, `traject_ingestion_errors_total`, `traject_queue_lag`, `traject_evaluation_duration_seconds`, `traject_evaluator_runs_total` (from which evaluator_error_rate is derived), `traject_judge_latency_seconds`, `traject_regressions_detected_total`, `traject_alerts_dispatched_total`. Key log lines now carry project/agent-version/trace/session/run ids.
+  - `/metrics` is unauthenticated alongside the health probes so an in-cluster scraper can reach it; restrict it at the ingress.
+- **Not implemented from §16 and §17**: the platform's own OpenTelemetry instrumentation (API → queue → worker → evaluator trace propagation), ClickHouse materialized views for trend queries, and hash-based caching of immutable evaluation inputs. These remain outstanding.
+- **Status**: Accepted.

@@ -6,12 +6,15 @@ from uuid import UUID, uuid4
 from traject_regression import (
     EvaluationReportOutput,
     analyze_root_cause,
+    collect_case_scores,
+    compare_runs,
     evaluate_spc_rules,
     generate_evaluation_report,
 )
 from traject_schemas.serialization import json_dumps, json_loads
 
 from api.core.database import db_manager
+from api.core.metrics import regression_count
 from api.services.evaluation_service import evaluation_service
 from api.services.notification_service import notification_service
 from api.services.storage_service import storage_service
@@ -92,6 +95,22 @@ class RegressionService:
         # 3. Fetch granular results for current run
         results = await evaluation_service.get_run_results(str(run_id))
 
+        # 3b. Statistical comparison against the baseline run's per-case scores
+        # (SYSTEM_DESIGN §12: bootstrap confidence intervals, pass-rate
+        # comparison, and both statistical and practical significance).
+        candidate_case_scores = collect_case_scores(results)
+        baseline_case_scores: List[float] = []
+        if baseline_run:
+            baseline_results = await evaluation_service.get_run_results(
+                str(baseline_run["id"])
+            )
+            baseline_case_scores = collect_case_scores(baseline_results)
+        comparison = compare_runs(
+            baseline_scores=baseline_case_scores or ([baseline_score] if baseline_score is not None else []),
+            candidate_scores=candidate_case_scores or [current_score],
+            metric_name=METRIC_NAME,
+        )
+
         # 4. Perform Root Cause Analysis
         rca_result = analyze_root_cause(
             current_run=run,
@@ -118,6 +137,8 @@ class RegressionService:
             )
             severity = map_spc_severity(report_output.severity)
             detection_method = derive_detection_method(spc_metrics, delta)
+            if comparison.p_value is not None and comparison.is_statistically_significant:
+                detection_method = f"{detection_method}+welch_t_test"
             message = (
                 f"{METRIC_NAME} fell from {baseline_score:.4f} to {current_score:.4f} "
                 f"({delta:+.4f})" if baseline_score is not None
@@ -125,6 +146,22 @@ class RegressionService:
             )
             if spc_metrics.triggered_rules:
                 message += " | " + "; ".join(spc_metrics.triggered_rules)
+            significance = []
+            if comparison.is_statistically_significant:
+                significance.append(
+                    f"statistically significant (p={comparison.p_value})"
+                    if comparison.p_value is not None
+                    else "statistically significant (bootstrap CI excludes 0)"
+                )
+            if comparison.is_practically_significant:
+                significance.append(
+                    f"practically significant (Cohen's d={comparison.effect_size})"
+                    if comparison.effect_size is not None
+                    else f"practically significant (mean delta {comparison.mean_delta:+.4f}; "
+                         f"Cohen's d undefined — zero within-group spread)"
+                )
+            if significance:
+                message += " | " + "; ".join(significance)
 
             event_id = uuid4()
             event_record = {
@@ -140,8 +177,14 @@ class RegressionService:
                 "metric_name": METRIC_NAME,
                 "absolute_delta": delta,
                 "relative_delta": relative_delta,
-                "confidence_lower": spc_metrics.lcl,
-                "confidence_upper": spc_metrics.ucl,
+                "effect_size": comparison.effect_size,
+                "p_value": comparison.p_value,
+                "confidence_lower": (
+                    comparison.mean_delta_ci.lower if comparison.mean_delta_ci else spc_metrics.lcl
+                ),
+                "confidence_upper": (
+                    comparison.mean_delta_ci.upper if comparison.mean_delta_ci else spc_metrics.ucl
+                ),
                 "detection_method": detection_method,
                 "message": message,
                 "root_cause_analysis": rca_result.model_dump(),
@@ -149,6 +192,18 @@ class RegressionService:
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
             _MEM_REGRESSION_EVENTS[str(event_id)] = event_record
+            regression_count.labels(severity=severity).inc()
+            logger.warning(
+                "Regression detected",
+                extra={
+                    "project_id": str(project_id),
+                    "run_id": str(run_id),
+                    "baseline_run_id": str(baseline_run["id"]) if baseline_run else None,
+                    "severity": severity,
+                    "score_delta": delta,
+                    "detection_method": detection_method,
+                },
+            )
 
             if db_manager.pg_pool:
                 try:
@@ -159,15 +214,18 @@ class RegressionService:
                                 regression_type, severity, baseline_score, current_score,
                                 score_delta, root_cause_analysis,
                                 metric_name, absolute_delta, relative_delta,
+                                effect_size, p_value,
                                 confidence_lower, confidence_upper, detection_method, message
                             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
-                                      $11, $12, $13, $14, $15, $16, $17);
+                                      $11, $12, $13, $14, $15, $16, $17, $18, $19);
                         """, event_id, UUID(str(project_id)), run_id,
                         UUID(str(baseline_run["id"])) if baseline_run else None,
                         "SCORE_DROP", severity, baseline_score, current_score,
                         delta, rca_result.model_dump(),
                         METRIC_NAME, delta, relative_delta,
-                        spc_metrics.lcl, spc_metrics.ucl, detection_method, message)
+                        event_record["effect_size"], event_record["p_value"],
+                        event_record["confidence_lower"], event_record["confidence_upper"],
+                        detection_method, message)
 
                         # Mark evaluation_runs.is_regression = true
                         await conn.execute("""
@@ -184,6 +242,8 @@ class RegressionService:
                 )
             except Exception as e:
                 logger.error(f"Error dispatching regression notification: {e}")
+
+        report_output.summary_json["statistics"] = comparison.model_dump()
 
         # 7. Persist the report artifacts to object storage and record pointers.
         await self._persist_report(run_id, report_output)
