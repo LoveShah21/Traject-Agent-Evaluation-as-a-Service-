@@ -1,6 +1,5 @@
 from typing import Any, Dict, List
 
-
 _MOCK_SEARCH_DATABASE = [
     {
         "keywords": ["flight", "paris", "tokyo", "booking", "airline"],

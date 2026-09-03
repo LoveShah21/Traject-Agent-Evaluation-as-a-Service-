@@ -1,6 +1,7 @@
-from enum import Enum
 import math
+from enum import Enum
 from typing import List, Optional
+
 import numpy as np
 from pydantic import BaseModel
 from scipy import stats

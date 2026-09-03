@@ -1,6 +1,8 @@
 from typing import Optional
 from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, Query
+
 from api.services.trace_service import trace_service
 
 router = APIRouter(prefix="/sessions")

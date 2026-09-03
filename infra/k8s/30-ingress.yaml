@@ -1,0 +1,43 @@
+# Exposes the dashboard and the REST API. Adjust host and ingressClassName for
+# your cluster. SYSTEM_DESIGN.md §15 requires TLS in transit — terminate it here
+# (cert-manager annotation shown) rather than in the application.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: traject
+  namespace: traject
+  labels:
+    app.kubernetes.io/part-of: traject
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - traject.example.com
+      secretName: traject-tls
+  rules:
+    - host: traject.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: traject-api
+                port:
+                  number: 8000
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: traject-api
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: traject-web
+                port:
+                  number: 3000

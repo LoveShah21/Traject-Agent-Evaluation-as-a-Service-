@@ -1,6 +1,6 @@
 """API Services package."""
-from .trace_service import trace_service, TraceService
-from .project_service import project_service, ProjectService
+from .project_service import ProjectService, project_service
+from .trace_service import TraceService, trace_service
 
 __all__ = [
     "trace_service",

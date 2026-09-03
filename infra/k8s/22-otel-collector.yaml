@@ -1,0 +1,149 @@
+# OTel Collector: the trace ingestion front door.
+#
+# The exporter config mirrors infra/otel/otel-collector-config.yaml — it must
+# use traces_endpoint (not endpoint), encoding: json and compression: none, or
+# the Traject ingestion route rejects the payload.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traject-otel-collector-config
+  namespace: traject
+  labels:
+    app.kubernetes.io/part-of: traject
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      batch:
+        send_batch_size: 100
+        timeout: 1s
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 75
+        spike_limit_percentage: 20
+
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+
+    exporters:
+      otlphttp/traject:
+        # `traces_endpoint` is the full URL of the traces receiver. Using `endpoint`
+        # instead makes the exporter append "/v1/traces", which 404s against the
+        # Traject ingestion route.
+        traces_endpoint: http://traject-api.traject.svc.cluster.local:8000/api/v1/traces/otlp
+        # The API's ingestion route parses OTLP/JSON (`await request.json()`), so the
+        # default protobuf encoding and gzip compression must both be disabled.
+        encoding: json
+        compression: none
+        # The ingestion route is role-gated (SYSTEM_DESIGN §15 service credential).
+        headers:
+          Authorization: "Bearer ${env:TRAJECT_INGEST_API_KEY}"
+        tls:
+          insecure: true
+      debug:
+        verbosity: basic
+
+    service:
+      extensions: [health_check]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/traject, debug]
+      telemetry:
+        logs:
+          level: info
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traject-otel-collector
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-otel-collector
+    app.kubernetes.io/part-of: traject
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traject-otel-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traject-otel-collector
+        app.kubernetes.io/part-of: traject
+    spec:
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.160.0
+          args: ["--config=/conf/config.yaml"]
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: health
+              containerPort: 13133
+          env:
+            - name: TRAJECT_INGEST_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: traject-secrets
+                  key: TRAJECT_INGEST_API_KEY
+          # The upstream image is distroless, so probes are httpGet against the
+          # health_check extension rather than an in-container command.
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: traject-otel-collector-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: traject-otel-collector
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-otel-collector
+    app.kubernetes.io/part-of: traject
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: traject-otel-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http

@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
-import json
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel
+
 from traject_regression.rca import RootCauseAnalysisResult
 from traject_regression.spc import SPCMetrics
 
@@ -56,21 +57,21 @@ def generate_evaluation_report(
 
     md_lines = [
         f"# Traject Evaluation Report — {run_name}",
-        f"",
+        "",
         f"**Run ID**: `{run_id}`  ",
         f"**Result**: {status_emoji} | {sev_badge}  ",
         f"**Composite Score**: `{overall_score:.4f}`" + (f" (Baseline: `{baseline_score:.4f}`, Delta: `{delta:+.4f}`)" if baseline_score is not None else ""),
-        f"",
-        f"---",
-        f"",
-        f"## 1. Executive Summary",
-        f"",
-        f"| Metric | Current Run | Baseline | Control Limits (SPC) |",
-        f"| :--- | :--- | :--- | :--- |",
+        "",
+        "---",
+        "",
+        "## 1. Executive Summary",
+        "",
+        "| Metric | Current Run | Baseline | Control Limits (SPC) |",
+        "| :--- | :--- | :--- | :--- |",
         f"| **Overall Score** | **{overall_score:.4f}** | {f'{baseline_score:.4f}' if baseline_score else 'N/A'} | LCL: `{spc_metrics.lcl:.4f}` / UCL: `{spc_metrics.ucl:.4f}` |",
         f"| **Mean** | `{spc_metrics.mean:.4f}` | - | StdDev: `{spc_metrics.std_dev:.4f}` |",
         f"| **Total Cases** | `{len(results)}` | - | Failures: `{len(rca_result.failing_cases)}` |",
-        f"",
+        "",
     ]
 
     if spc_metrics.triggered_rules:
@@ -80,19 +81,19 @@ def generate_evaluation_report(
         md_lines.append("")
 
     md_lines.extend([
-        f"---",
-        f"",
-        f"## 2. Root Cause Analysis (RCA)",
-        f"",
+        "---",
+        "",
+        "## 2. Root Cause Analysis (RCA)",
+        "",
         f"**Primary Attribution**: `{rca_result.primary_cause}`  ",
-        f"",
-        f"### Drift Attribution Weights",
+        "",
+        "### Drift Attribution Weights",
         f"- 📝 **Prompt Drift**: `{rca_result.attribution.prompt_drift * 100:.1f}%`",
         f"- 🤖 **Model Drift**: `{rca_result.attribution.model_drift * 100:.1f}%`",
         f"- 🛠️ **Tool Interface Shift**: `{rca_result.attribution.tool_shift * 100:.1f}%`",
         f"- 📚 **Knowledge Retrieval Drift**: `{rca_result.attribution.retrieval_drift * 100:.1f}%`",
-        f"",
-        f"### Diagnostic Findings",
+        "",
+        "### Diagnostic Findings",
     ])
 
     if rca_result.findings:
@@ -111,12 +112,12 @@ def generate_evaluation_report(
     md_lines.append("")
 
     md_lines.extend([
-        f"---",
-        f"",
-        f"## 3. Granular Test Results",
-        f"",
-        f"| Case / Session ID | Score | Status | Duration | Evidence |",
-        f"| :--- | :--- | :--- | :--- | :--- |",
+        "---",
+        "",
+        "## 3. Granular Test Results",
+        "",
+        "| Case / Session ID | Score | Status | Duration | Evidence |",
+        "| :--- | :--- | :--- | :--- | :--- |",
     ])
 
     for r in results[:20]:  # Up to top 20

@@ -1,7 +1,9 @@
-from contextlib import asynccontextmanager
 import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from api.config import settings
 from api.core.database import db_manager
 from api.v1 import api_v1_router

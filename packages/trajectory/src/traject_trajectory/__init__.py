@@ -1,13 +1,13 @@
 """Traject Trajectory package."""
 from .hasher import compute_trajectory_hash
-from .matcher import TrajectoryMatcher, MatchMode, TrajectoryMatchResult
+from .matcher import MatchMode, TrajectoryMatcher, TrajectoryMatchResult
 from .normalizer import (
     normalize_span_to_event,
     parse_otlp_resource_spans,
-    span_to_clickhouse_record,
     parse_timestamp,
+    span_to_clickhouse_record,
 )
-from .reconstruction import reconstruct_trajectory, SessionTrajectory
+from .reconstruction import SessionTrajectory, reconstruct_trajectory
 
 __all__ = [
     "compute_trajectory_hash",

@@ -1,8 +1,8 @@
 import json
-import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from uuid import UUID
+
 from traject_schemas.events import CanonicalEvent, EventType, SpanRecord
 from traject_schemas.otlp import parse_otlp_attributes
 
@@ -50,7 +50,6 @@ def parse_otlp_resource_spans(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
 
         scope_spans_list = r_span.get("scopeSpans") or r_span.get("scope_spans") or []
         for s_span in scope_spans_list:
-            scope = s_span.get("scope", {})
             spans_list = s_span.get("spans", [])
             for span in spans_list:
                 span_attrs = parse_otlp_attributes(span.get("attributes", []))

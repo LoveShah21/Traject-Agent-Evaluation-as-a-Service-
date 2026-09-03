@@ -1,7 +1,6 @@
 import os
 import sys
 from pathlib import Path
-import pytest
 
 # The in-process suite drives the ASGI app with no database behind it, so no API
 # key can be resolved. Authorization is disabled here and exercised explicitly:

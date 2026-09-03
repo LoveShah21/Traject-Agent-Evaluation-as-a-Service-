@@ -1,0 +1,61 @@
+# The trace normalizer/worker. SYSTEM_DESIGN.md §17 requires the API and workers
+# to scale independently, which is why this is a separate Deployment.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traject-worker
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-worker
+    app.kubernetes.io/part-of: traject
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traject-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traject-worker
+        app.kubernetes.io/part-of: traject
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/traject/worker:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: traject-config
+            - secretRef:
+                name: traject-secrets
+          # The worker serves no HTTP surface, so liveness is a dependency
+          # reachability check rather than a probe endpoint.
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os,socket; [socket.create_connection((h,int(p)),3).close() for h,p in ((os.environ['POSTGRES_HOST'],os.environ['POSTGRES_PORT']),(os.environ['REDIS_HOST'],os.environ['REDIS_PORT']))]"
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

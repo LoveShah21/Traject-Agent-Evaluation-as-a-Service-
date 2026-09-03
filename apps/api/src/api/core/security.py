@@ -16,11 +16,10 @@ from dataclasses import dataclass
 from typing import Optional
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-
 from api.config import settings
 from api.core.database import db_manager
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 logger = logging.getLogger("traject.security")
 

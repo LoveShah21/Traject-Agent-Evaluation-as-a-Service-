@@ -1,10 +1,11 @@
 from enum import Enum
-import json
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field
 from traject_schemas.evaluators import ResultStatus
 from traject_schemas.events import CanonicalEvent, EventType
 from traject_schemas.evidence import EvidenceType, StructuredEvidence
+
 from traject_trajectory.reconstruction import SessionTrajectory
 
 

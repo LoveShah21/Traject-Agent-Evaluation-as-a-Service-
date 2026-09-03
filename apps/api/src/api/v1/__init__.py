@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends
+
 from api.core.security import require_viewer
-from .health import router as health_router
-from .traces import router as traces_router
-from .sessions import router as sessions_router
-from .projects import router as projects_router
+
 from .datasets import router as datasets_router
 from .evaluations import router as evaluations_router
+from .health import router as health_router
+from .projects import router as projects_router
 from .regressions import router as regressions_router
+from .sessions import router as sessions_router
+from .traces import router as traces_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health_router, tags=["Health"])

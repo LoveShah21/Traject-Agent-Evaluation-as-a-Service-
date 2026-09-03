@@ -1,7 +1,7 @@
 import argparse
 import json
 import logging
-import sys
+
 from reference_agent.config import agent_config
 from reference_agent.runner import AgentRunner
 from reference_agent.scenarios import BENCHMARK_SCENARIOS, run_all_scenarios, run_scenario

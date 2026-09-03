@@ -1,7 +1,7 @@
 """Tools package for Traject Reference Agent."""
 from .calculator import calculate
-from .search import web_search
 from .retrieval import retrieve_context
+from .search import web_search
 
 TOOL_REGISTRY = {
     "calculator": calculate,

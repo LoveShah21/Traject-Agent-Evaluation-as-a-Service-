@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
+
 from pydantic import BaseModel, Field
 from traject_schemas.evaluators import EvaluationResultSchema
 from traject_trajectory.reconstruction import SessionTrajectory

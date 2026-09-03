@@ -1,5 +1,4 @@
-from typing import Any, Dict, List
-
+from typing import Any, Dict
 
 _KNOWLEDGE_COLLECTIONS = {
     "flight_policies": [

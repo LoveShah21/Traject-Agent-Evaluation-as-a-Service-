@@ -18,7 +18,6 @@ import uuid
 
 import httpx
 import pytest
-
 from _settings import CLICKHOUSE_URL, OTLP_ENDPOINT, PROPAGATION_TIMEOUT_SECONDS
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -41,8 +40,8 @@ def emit_trace(project_id: str, agent_version_id: str, case_id: str, plan_steps)
     drop them the way it drops the backdated fixture in benchmarks/traces/.
     """
     from reference_agent import config as agent_config_module
-    from reference_agent.tracer import setup_telemetry
     from reference_agent.runner import AgentRunner
+    from reference_agent.tracer import setup_telemetry
 
     agent_config_module.agent_config.PROJECT_ID = project_id
     agent_config_module.agent_config.AGENT_VERSION_ID = agent_version_id

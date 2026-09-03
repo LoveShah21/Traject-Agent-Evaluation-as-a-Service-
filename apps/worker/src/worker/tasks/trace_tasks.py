@@ -1,6 +1,7 @@
 import json
 import logging
 from typing import Any, Dict
+
 from api.services.trace_service import trace_service
 from traject_trajectory.normalizer import parse_otlp_resource_spans
 

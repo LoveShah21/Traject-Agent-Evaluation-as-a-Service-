@@ -3,9 +3,9 @@
 These exercise the authorization logic in-process with a stubbed key lookup.
 Enforcement against the real stack is proved in tests/integration/.
 """
-import pytest
-from fastapi import HTTPException
+from uuid import UUID, uuid4
 
+import pytest
 from api.core.security import (
     ADMIN,
     ENGINEER,
@@ -15,7 +15,7 @@ from api.core.security import (
     hash_api_key,
     require_role,
 )
-from uuid import UUID, uuid4
+from fastapi import HTTPException
 
 
 def _principal(role: str) -> Principal:

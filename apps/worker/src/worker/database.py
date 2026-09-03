@@ -1,10 +1,12 @@
 import logging
 from typing import Optional
+
 import asyncpg
 import clickhouse_connect
 import redis.asyncio as redis
-from worker.config import worker_settings
 from traject_schemas.serialization import json_dumps, json_loads
+
+from worker.config import worker_settings
 
 logger = logging.getLogger(__name__)
 

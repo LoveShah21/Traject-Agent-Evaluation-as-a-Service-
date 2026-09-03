@@ -1,19 +1,19 @@
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
+
 import pytest
-from httpx import ASGITransport, AsyncClient
 from api.main import app
+from httpx import ASGITransport, AsyncClient
+from traject_evaluator_sdk.evaluators import (
+    ExactMatchEvaluator,
+    SafetyPolicyEvaluator,
+    ToolCorrectnessEvaluator,
+)
 from traject_schemas.evaluators import ResultStatus
 from traject_schemas.events import CanonicalEvent, EventType
 from traject_schemas.evidence import EvidenceType
 from traject_trajectory.matcher import MatchMode, TrajectoryMatcher
 from traject_trajectory.reconstruction import SessionTrajectory
-from traject_evaluator_sdk.evaluators import (
-    ExactMatchEvaluator,
-    SafetyPolicyEvaluator,
-    ToolCorrectnessEvaluator,
-    TrajectoryEvaluator,
-)
 
 
 def _create_mock_trajectory(tool_names: list, with_error: bool = False, extra_args: dict = None) -> SessionTrajectory:

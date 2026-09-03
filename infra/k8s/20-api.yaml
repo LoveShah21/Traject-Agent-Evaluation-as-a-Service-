@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traject-api
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-api
+    app.kubernetes.io/part-of: traject
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traject-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traject-api
+        app.kubernetes.io/part-of: traject
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/traject/api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: traject-config
+            - secretRef:
+                name: traject-secrets
+          # /health is liveness only; /health/ready checks Postgres, ClickHouse,
+          # Redis and object storage, so it gates traffic.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: traject-api
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-api
+    app.kubernetes.io/part-of: traject
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: traject-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

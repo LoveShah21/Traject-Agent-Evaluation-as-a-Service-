@@ -1,6 +1,7 @@
 import hashlib
 import json
 from typing import List
+
 from traject_schemas.events import CanonicalEvent
 
 

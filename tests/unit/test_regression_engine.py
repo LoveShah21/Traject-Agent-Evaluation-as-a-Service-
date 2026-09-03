@@ -1,10 +1,11 @@
 import uuid
+
 import pytest
-from httpx import ASGITransport, AsyncClient
 from api.main import app
-from traject_regression.spc import compute_spc_limits, evaluate_spc_rules
+from httpx import ASGITransport, AsyncClient
 from traject_regression.rca import analyze_root_cause
 from traject_regression.report import generate_evaluation_report
+from traject_regression.spc import compute_spc_limits, evaluate_spc_rules
 
 
 def test_spc_limits_and_rules():

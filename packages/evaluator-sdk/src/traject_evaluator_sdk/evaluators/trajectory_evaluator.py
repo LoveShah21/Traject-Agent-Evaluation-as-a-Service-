@@ -1,9 +1,11 @@
 import time
 from typing import Any, Dict, Optional
-from traject_evaluator_sdk.base import BaseEvaluator, EvaluatorContext
-from traject_schemas.evaluators import EvaluationResultSchema, ResultStatus
+
+from traject_schemas.evaluators import EvaluationResultSchema
 from traject_trajectory.matcher import MatchMode, TrajectoryMatcher
 from traject_trajectory.reconstruction import SessionTrajectory
+
+from traject_evaluator_sdk.base import BaseEvaluator, EvaluatorContext
 
 
 class TrajectoryEvaluator(BaseEvaluator):

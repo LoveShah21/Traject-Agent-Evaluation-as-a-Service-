@@ -4,7 +4,6 @@ Everything here talks to the running docker-compose services over the network.
 There is deliberately no in-memory fallback: if Postgres, ClickHouse, Redis, the
 OTel Collector, object storage or the API is unreachable, these tests fail.
 """
-import os
 import socket
 import threading
 import time
@@ -15,13 +14,11 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-
 from _settings import (  # noqa: E402  (pytest puts this directory on sys.path)
     API_URL,
     CLICKHOUSE_URL,
     COLLECTOR_HEALTH_URL,
     ENGINEER_KEY,
-    OTLP_ENDPOINT,
     POSTGRES_DSN,
     PROPAGATION_TIMEOUT_SECONDS,
     REDIS_HOST,

@@ -1,11 +1,11 @@
 """Traject Evaluator SDK package."""
 from .base import BaseEvaluator, EvaluatorContext
 from .evaluators import (
+    BUILTIN_EVALUATORS,
     ExactMatchEvaluator,
     SafetyPolicyEvaluator,
     ToolCorrectnessEvaluator,
     TrajectoryEvaluator,
-    BUILTIN_EVALUATORS,
 )
 
 __all__ = [

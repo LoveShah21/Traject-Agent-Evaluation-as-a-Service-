@@ -3,16 +3,17 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
-from api.config import settings
-from api.core.database import db_manager
-from api.services.project_service import project_service
-from traject_schemas.events import CanonicalEvent, SpanRecord
+
+from traject_schemas.events import SpanRecord
 from traject_trajectory.normalizer import (
     parse_otlp_resource_spans,
     span_to_clickhouse_record,
-    normalize_span_to_event
 )
-from traject_trajectory.reconstruction import reconstruct_trajectory, SessionTrajectory
+from traject_trajectory.reconstruction import reconstruct_trajectory
+
+from api.config import settings
+from api.core.database import db_manager
+from api.services.project_service import project_service
 
 logger = logging.getLogger("traject.services.trace")
 

@@ -1,8 +1,10 @@
-from typing import Any, Dict, List, Optional
+from typing import Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
-from api.core.security import require_engineer
+
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+
+from api.core.security import require_engineer
 from api.services.project_service import project_service
 
 router = APIRouter()

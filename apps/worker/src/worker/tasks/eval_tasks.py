@@ -1,7 +1,7 @@
-import json
 import logging
 from typing import Any, Dict
 from uuid import UUID
+
 from api.services.evaluation_service import evaluation_service
 
 logger = logging.getLogger("traject.worker.eval_tasks")

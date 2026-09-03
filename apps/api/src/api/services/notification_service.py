@@ -5,9 +5,11 @@ when a regression event is detected.
 """
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from uuid import UUID, uuid4
+
 import httpx
+
 from api.core.database import db_manager
 
 logger = logging.getLogger("traject.services.notifications")

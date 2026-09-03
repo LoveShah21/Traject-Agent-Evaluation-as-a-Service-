@@ -1,6 +1,6 @@
 from typing import Any, Dict, List
-from reference_agent.runner import AgentRunner
 
+from reference_agent.runner import AgentRunner
 
 BENCHMARK_SCENARIOS = {
     # 1. Standard Success: Flight search + baggage retrieval + total cost calculation

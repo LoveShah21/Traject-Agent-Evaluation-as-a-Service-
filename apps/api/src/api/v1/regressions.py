@@ -1,10 +1,12 @@
-from typing import Any, Dict, List, Optional
+from typing import Optional
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from api.core.security import require_engineer
 from pydantic import BaseModel
-from api.services.regression_service import regression_service
+
+from api.core.security import require_engineer
 from api.services.notification_service import notification_service
+from api.services.regression_service import regression_service
 
 router = APIRouter()
 

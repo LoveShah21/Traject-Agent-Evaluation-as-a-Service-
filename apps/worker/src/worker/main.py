@@ -1,8 +1,9 @@
 import asyncio
 import logging
 import signal
-from worker.database import db_manager
+
 from worker.config import worker_settings
+from worker.database import db_manager
 from worker.tasks.trace_tasks import process_trace_stream_message
 
 logging.basicConfig(level=worker_settings.LOG_LEVEL.upper(), format="[%(asctime)s] %(levelname)s [%(name)s]: %(message)s")

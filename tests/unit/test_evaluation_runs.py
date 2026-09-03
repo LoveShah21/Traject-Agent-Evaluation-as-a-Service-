@@ -1,11 +1,12 @@
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
+
 import pytest
-from httpx import ASGITransport, AsyncClient
 from api.main import app
+from httpx import ASGITransport, AsyncClient
+from traject_evaluator_sdk.evaluators import LLMJudgeEvaluator
 from traject_schemas.evaluators import ResultStatus
 from traject_schemas.events import CanonicalEvent, EventType
-from traject_evaluator_sdk.evaluators import LLMJudgeEvaluator
 from traject_trajectory.reconstruction import SessionTrajectory
 
 

@@ -1,13 +1,14 @@
-import json
 import logging
 import time
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field
-from traject_evaluator_sdk.base import BaseEvaluator, EvaluatorContext
 from traject_schemas.evaluators import EvaluationResultSchema, ResultStatus
 from traject_schemas.events import EventType
 from traject_schemas.evidence import EvidenceType, StructuredEvidence
 from traject_trajectory.reconstruction import SessionTrajectory
+
+from traject_evaluator_sdk.base import BaseEvaluator, EvaluatorContext
 
 logger = logging.getLogger("traject.evaluator.llm_judge")
 

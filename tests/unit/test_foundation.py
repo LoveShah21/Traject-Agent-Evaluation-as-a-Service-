@@ -1,12 +1,11 @@
 from datetime import datetime, timezone
+
 import pytest
-from httpx import ASGITransport, AsyncClient
 from api.main import app
+from httpx import ASGITransport, AsyncClient
+from traject_regression.engine import Severity, detect_regression
 from traject_schemas.events import CanonicalEvent, EventType
-from traject_schemas.evidence import EvidenceType, StructuredEvidence
-from traject_trajectory.hasher import compute_trajectory_hash
 from traject_trajectory.reconstruction import reconstruct_trajectory
-from traject_regression.engine import detect_regression, Severity
 
 
 def test_canonical_event_creation():

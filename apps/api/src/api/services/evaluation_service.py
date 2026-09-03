@@ -1,22 +1,17 @@
-from datetime import datetime, timezone
-import json
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
-from api.core.database import db_manager
-from api.services.dataset_service import dataset_service
-from api.services.project_service import project_service
-from api.services.trace_service import trace_service
+
 from traject_evaluator_sdk.evaluators import (
     BUILTIN_EVALUATORS,
-    ExactMatchEvaluator,
-    LLMJudgeEvaluator,
-    SafetyPolicyEvaluator,
-    ToolCorrectnessEvaluator,
     TrajectoryEvaluator,
 )
-from traject_schemas.evaluators import ResultStatus
 from traject_trajectory.reconstruction import SessionTrajectory
+
+from api.core.database import db_manager
+from api.services.dataset_service import dataset_service
+from api.services.trace_service import trace_service
 
 logger = logging.getLogger("traject.services.evaluation")
 

@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install ruff
+        run: pip install "ruff>=0.7.0"
+
+      - name: ruff check
+        run: ruff check .
+
+  unit-tests:
+    name: Unit tests (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install workspace
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./packages/schemas
+          pip install -e ./packages/trajectory
+          pip install -e ./packages/evaluator-sdk
+          pip install -e ./packages/regression
+          pip install -e ./apps/api
+          pip install -e ./apps/worker
+          pip install -e ./apps/reference-agent
+          pip install pytest pytest-asyncio pyyaml
+
+      - name: Run unit suite
+        # Integration tests are deselected by the addopts in pyproject.toml;
+        # they run in the integration-tests job against real services.
+        run: pytest tests/ -v
+
+  frontend-build:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        # Fails the pipeline if the dashboard does not compile.
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_API_KEY: ci-build-placeholder
+        run: npm run build
+
+  integration-tests:
+    name: Integration tests (live stack)
+    runs-on: ubuntu-latest
+    needs: [lint, unit-tests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the full stack
+        run: docker compose up -d --build
+
+      - name: Wait for every service to report healthy
+        run: |
+          set -euo pipefail
+          services="postgres clickhouse redis minio api worker otel-collector web"
+          for _ in $(seq 1 60); do
+            unhealthy=""
+            for service in $services; do
+              cid=$(docker compose ps -q "$service")
+              if [ -z "$cid" ]; then unhealthy="$unhealthy $service(missing)"; continue; fi
+              state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid")
+              case "$state" in healthy|running) ;; *) unhealthy="$unhealthy $service($state)";; esac
+            done
+            if [ -z "$unhealthy" ]; then echo "All services healthy."; exit 0; fi
+            echo "Waiting for:$unhealthy"
+            sleep 5
+          done
+          echo "Services never became healthy:$unhealthy"
+          docker compose ps
+          docker compose logs --tail=100
+          exit 1
+
+      - name: Readiness probe reflects real dependencies
+        run: |
+          set -euo pipefail
+          body=$(curl -sf http://localhost:8000/health/ready)
+          echo "$body"
+          echo "$body" | grep -q '"status":"ready"'
+
+      - name: Build the test runner image
+        run: docker build -f infra/test/Dockerfile -t traject-tests:ci .
+
+      - name: Run the live-stack integration suite
+        # Runs inside the compose network so the API container can reach the
+        # suite's webhook listener by hostname.
+        run: |
+          docker run --rm \
+            --name traject-integration-tests \
+            --hostname traject-integration-tests \
+            --network "$(basename "$PWD")_default" \
+            -v "$PWD:/src" -w /src \
+            -e TRAJECT_API_URL=http://api:8000 \
+            -e TRAJECT_POSTGRES_DSN=postgresql://traject:traject_secret@postgres:5432/traject \
+            -e TRAJECT_CLICKHOUSE_URL=http://clickhouse:8123 \
+            -e TRAJECT_REDIS_HOST=redis \
+            -e TRAJECT_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces \
+            -e TRAJECT_COLLECTOR_HEALTH_URL=http://otel-collector:13133/ \
+            -e TRAJECT_WEBHOOK_HOST=traject-integration-tests \
+            traject-tests:ci \
+            python -m pytest tests/integration/test_live_stack.py -m integration -v
+
+      - name: Dump service logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  kubernetes-manifests:
+    name: Kubernetes manifests validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # kubeconform validates against the published Kubernetes OpenAPI schemas
+      # without needing a cluster; `kubectl apply --dry-run=client` requires a
+      # reachable API server, which a plain runner does not have.
+      - name: Validate manifests against the Kubernetes schemas
+        run: >
+          docker run --rm -v "$PWD/infra/k8s:/manifests"
+          ghcr.io/yannh/kubeconform:latest -strict -summary -verbose /manifests

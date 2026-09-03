@@ -9,14 +9,13 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
-
+from api.services.regression_service import derive_detection_method, map_spc_severity
+from traject_regression.spc import evaluate_spc_rules
 from traject_schemas.events import CanonicalEvent, EventType
 from traject_schemas.evidence import EvidenceType
 from traject_schemas.serialization import json_dumps, json_loads
 from traject_trajectory.matcher import MatchMode, TrajectoryMatcher
 from traject_trajectory.reconstruction import SessionTrajectory
-from api.services.regression_service import derive_detection_method, map_spc_severity
-from traject_regression.spc import evaluate_spc_rules
 
 
 def _event(tool: str, idx: int) -> CanonicalEvent:

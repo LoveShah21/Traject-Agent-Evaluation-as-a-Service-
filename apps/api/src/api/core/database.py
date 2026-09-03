@@ -1,6 +1,6 @@
-import asyncio
 import logging
 from typing import Optional
+
 import asyncpg
 import clickhouse_connect
 import redis.asyncio as redis

@@ -1,9 +1,5 @@
 """Traject Regression Engine package."""
-from .spc import (
-    SPCMetrics,
-    compute_spc_limits,
-    evaluate_spc_rules,
-)
+from .detector import RegressionResult, detect_regression
 from .rca import (
     RootCauseAnalysisResult,
     RootCauseAttribution,
@@ -13,7 +9,11 @@ from .report import (
     EvaluationReportOutput,
     generate_evaluation_report,
 )
-from .detector import detect_regression, RegressionResult
+from .spc import (
+    SPCMetrics,
+    compute_spc_limits,
+    evaluate_spc_rules,
+)
 
 __all__ = [
     "SPCMetrics",

@@ -1,7 +1,8 @@
 import uuid
+
 import pytest
-from httpx import ASGITransport, AsyncClient
 from api.main import app
+from httpx import ASGITransport, AsyncClient
 from reference_agent.runner import AgentRunner
 from reference_agent.scenarios import run_scenario
 from reference_agent.tracer import get_in_memory_exporter, setup_telemetry

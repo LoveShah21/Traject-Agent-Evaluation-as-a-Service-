@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traject-web
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-web
+    app.kubernetes.io/part-of: traject
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traject-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traject-web
+        app.kubernetes.io/part-of: traject
+    spec:
+      containers:
+        - name: web
+          # NEXT_PUBLIC_* values are inlined at build time, so the API URL and
+          # dashboard credential are baked into this image — see
+          # docs/DECISIONS.md, Decision 006.
+          image: ghcr.io/traject/web:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: HOSTNAME
+              value: "0.0.0.0"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: traject-web
+  namespace: traject
+  labels:
+    app.kubernetes.io/name: traject-web
+    app.kubernetes.io/part-of: traject
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: traject-web
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

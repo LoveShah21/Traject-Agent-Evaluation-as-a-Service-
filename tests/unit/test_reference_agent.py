@@ -1,5 +1,3 @@
-import json
-import pytest
 from opentelemetry.trace import StatusCode
 from reference_agent.runner import AgentRunner
 from reference_agent.scenarios import BENCHMARK_SCENARIOS, run_all_scenarios, run_scenario

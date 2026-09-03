@@ -1,12 +1,12 @@
-import json
 import uuid
+
 import pytest
-from httpx import ASGITransport, AsyncClient
 from api.main import app
-from traject_trajectory.normalizer import parse_otlp_resource_spans
+from httpx import ASGITransport, AsyncClient
 from reference_agent.runner import AgentRunner
 from reference_agent.scenarios import run_scenario
 from reference_agent.tracer import get_in_memory_exporter, setup_telemetry
+from traject_trajectory.normalizer import parse_otlp_resource_spans
 
 
 def test_otlp_resource_spans_parser():

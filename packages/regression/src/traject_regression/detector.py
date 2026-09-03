@@ -1,7 +1,9 @@
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
-from .rca import analyze_root_cause, RootCauseAnalysisResult
-from .spc import evaluate_spc_rules, SPCMetrics
+
+from pydantic import BaseModel
+
+from .rca import RootCauseAnalysisResult, analyze_root_cause
+from .spc import SPCMetrics, evaluate_spc_rules
 
 
 class RegressionResult(BaseModel):

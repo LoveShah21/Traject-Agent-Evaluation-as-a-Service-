@@ -1,7 +1,6 @@
 import ast
 import operator
-from typing import Any, Union
-
+from typing import Union
 
 _OPERATORS = {
     ast.Add: operator.add,

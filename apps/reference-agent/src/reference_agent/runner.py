@@ -3,11 +3,13 @@ import logging
 import time
 import uuid
 from typing import Any, Dict, List, Optional
+
 from opentelemetry import trace
 from opentelemetry.trace import StatusCode
+
 from reference_agent.config import agent_config
 from reference_agent.tools import TOOL_REGISTRY
-from reference_agent.tracer import get_tracer, flush_telemetry
+from reference_agent.tracer import flush_telemetry, get_tracer
 
 logger = logging.getLogger("reference_agent.runner")
 
@@ -50,7 +52,6 @@ class AgentRunner:
             }
         ) as root_span:
             trace_id_hex = format(root_span.get_span_context().trace_id, "032x")
-            root_span_id_hex = format(root_span.get_span_context().span_id, "016x")
             logger.info(f"Started agent session [trace_id={trace_id_hex}, session_id={active_session_id}]")
 
             # 2. LLM Call: Initial Planning

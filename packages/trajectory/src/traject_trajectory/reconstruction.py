@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field
 from traject_schemas.events import CanonicalEvent
+
 from .hasher import compute_trajectory_hash
 from .normalizer import normalize_span_to_event
 

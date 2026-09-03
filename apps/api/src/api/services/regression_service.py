@@ -1,19 +1,20 @@
-from datetime import datetime, timezone
-import json
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
+
+from traject_regression import (
+    EvaluationReportOutput,
+    analyze_root_cause,
+    evaluate_spc_rules,
+    generate_evaluation_report,
+)
+from traject_schemas.serialization import json_dumps, json_loads
+
 from api.core.database import db_manager
 from api.services.evaluation_service import evaluation_service
 from api.services.notification_service import notification_service
 from api.services.storage_service import storage_service
-from traject_schemas.serialization import json_dumps, json_loads
-from traject_regression import (
-    analyze_root_cause,
-    evaluate_spc_rules,
-    generate_evaluation_report,
-    EvaluationReportOutput,
-)
 
 logger = logging.getLogger("traject.services.regression")
 
@@ -64,7 +65,6 @@ class RegressionService:
 
         current_score = float(run.get("overall_score") or 0.0)
         project_id = run.get("project_id")
-        dataset_version_id = run.get("dataset_version_id")
 
         # 1. Fetch historical completed runs for this project/dataset.
         # `id` comes back as a uuid.UUID from asyncpg and as a str from the
