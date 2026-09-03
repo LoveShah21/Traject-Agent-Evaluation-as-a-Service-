@@ -30,3 +30,28 @@ This document records key design decisions, schema adaptations, and deviations f
   - Phase 8: `identity.workspace_members` RBAC.
 - **Decision**: Implement numbered SQL migrations in `infra/postgres/migrations/` matching the phase rollout exactly.
 - **Status**: Accepted
+
+---
+
+## Decision 004: Root Cause Analysis (RCA) Engine — Scope Addition Beyond System Design §12
+- **Date**: 2026-09-03
+- **Context**: `SYSTEM_DESIGN.md` §12 specifies the Regression Engine as statistical only — mean/median delta with bootstrap confidence intervals, pass-rate comparison, EWMA/CUSUM, and Shewhart-style control limits. It does not specify any causal attribution component.
+- **Decision**: `packages/regression/src/traject_regression/rca.py` adds a four-dimension attribution engine (Prompt Drift, Model Drift, Tool Interface Shift, Knowledge Retrieval Drift) whose output is persisted to `regression.regression_events.root_cause_analysis` (JSONB) and rendered into the Markdown report.
+- **Rationale**: SPC answers "did something get worse"; it does not answer "why", which is the question the SRE/platform persona in `PRD.md` §5 actually needs. The attribution is heuristic (derived from evidence-type counts across failing results), not causal inference, and is presented as a diagnostic hint rather than a verdict.
+- **Deviation from spec**: Additive. It does **not** replace the SPC detectors, which remain in `spc.py`.
+- **Known gap accepted alongside this addition**: the statistical detectors specified in §12 that are *not* wired into the live path — bootstrap confidence intervals are not implemented at all, and `engine.detect_regression` (Welch t-test, `p_value`, `detection_method`) exists but is not called by `api/services/regression_service.py`. Consequently `regression.regression_events` columns `metric_name`, `effect_size`, `p_value`, `confidence_lower`, `confidence_upper` and `detection_method` are never populated.
+- **Status**: Accepted, with the §12 statistical gap recorded above as outstanding.
+
+---
+
+## Decision 005: Evaluation Reports Stored In-Row in PostgreSQL, Not Object Storage
+- **Date**: 2026-09-03
+- **Context**: `DATABASE_DESIGN.md` §0 and §5 specify object storage (S3/MinIO) at `reports/run_<id>/{report.json, report.csv, report.pdf}`, with `regression.evaluation_reports` holding a **pointer only** — "never store the report body in Postgres" — via `storage_key VARCHAR(500) NOT NULL`, `report_type NOT NULL`, `format NOT NULL`.
+- **Decision**: No object storage service is deployed. `docker-compose.yml` contains no S3/MinIO service and no code references `boto3`/`minio`/`s3`. Report bodies are written directly into `regression.evaluation_reports` as `report_markdown TEXT` and `summary JSONB`.
+- **Deviation from spec**: Material. Three consequences:
+  1. `storage_key`, `report_type` and `format` were relaxed to NULLable in migration `005_phase6_hardening_rbac.sql` and are never written — every row has them NULL.
+  2. The "pointer only" rule in §5 is violated; report bodies live in the control-plane database.
+  3. No CSV or PDF format is produced; only Markdown and JSON.
+- **Rationale**: Avoided adding a seventh compose service during MVP build-out. This is a cost/scope trade, not a design improvement.
+- **Remediation**: add MinIO to `docker-compose.yml`, write report artefacts to `reports/run_<id>/`, store the returned key in `storage_key`, and restore the NOT NULL constraints.
+- **Status**: Accepted as a temporary deviation; scheduled for reversal.
