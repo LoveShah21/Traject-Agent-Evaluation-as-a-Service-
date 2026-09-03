@@ -26,6 +26,7 @@ class CreateEvaluatorVersionRequest(BaseModel):
     rubric: Optional[Dict[str, Any]] = None
     model_provider: Optional[str] = None
     model_name: Optional[str] = None
+    temperature: Optional[float] = None
 
 
 class EvaluatorRunConfig(BaseModel):
@@ -33,6 +34,9 @@ class EvaluatorRunConfig(BaseModel):
     evaluator_type: Optional[str] = "trajectory_match"
     code_ref: Optional[str] = None
     weight: float = 1.0
+    # DATABASE_DESIGN.md §4: if true, failing this evaluator fails the case
+    # regardless of the weighted composite score.
+    is_required: bool = False
     config: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -42,6 +46,7 @@ class TriggerEvaluationRunRequest(BaseModel):
     agent_version_id: UUID
     name: Optional[str] = None
     trigger: str = "MANUAL"
+    run_type: str = "CANDIDATE"  # BASELINE | CANDIDATE | PRODUCTION | BENCHMARK
     evaluators: List[EvaluatorRunConfig]
 
 
@@ -69,7 +74,8 @@ async def create_evaluator_version(evaluator_id: UUID, req: CreateEvaluatorVersi
         prompt_template=req.prompt_template,
         rubric=req.rubric,
         model_provider=req.model_provider,
-        model_name=req.model_name
+        model_name=req.model_name,
+        temperature=req.temperature
     )
     return version
 
@@ -84,7 +90,8 @@ async def trigger_evaluation_run(req: TriggerEvaluationRunRequest):
         agent_version_id=req.agent_version_id,
         evaluator_configs=eval_configs,
         name=req.name,
-        trigger=req.trigger
+        trigger=req.trigger,
+        run_type=req.run_type
     )
     return run
 

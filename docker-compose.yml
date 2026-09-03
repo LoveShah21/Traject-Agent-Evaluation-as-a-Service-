@@ -18,6 +18,7 @@ services:
       - ./infra/postgres/migrations/005_phase6_hardening_rbac.sql:/docker-entrypoint-initdb.d/05_migration.sql:ro
       - ./infra/postgres/migrations/006_phase3_report_object_storage.sql:/docker-entrypoint-initdb.d/06_migration.sql:ro
       - ./infra/postgres/migrations/007_phase5_api_keys_rbac.sql:/docker-entrypoint-initdb.d/07_migration.sql:ro
+      - ./infra/postgres/migrations/008_phase9_schema_reconciliation.sql:/docker-entrypoint-initdb.d/08_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traject -d traject"]

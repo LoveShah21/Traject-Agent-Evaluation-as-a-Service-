@@ -100,3 +100,46 @@ service instead of MinIO; no code change is required.
   4. **`AUTH_ENABLED=false` disables all checks.** It exists for single-user local development and for the in-process test suite, which has no database to resolve a key against. It defaults to `true`.
 - **Not implemented from §15**: encryption at rest/in transit, secret-manager storage for LLM keys, trace attribute redaction, and audit logging of permission changes.
 - **Status**: Accepted as the MVP position; OIDC is the follow-up that closes deviations 1 and 2.
+
+---
+
+## Decision 007: Schema Reconciliation — What Was a Bug, What Was Design Evolution
+- **Date**: 2026-09-03
+- **Context**: The 2026-09-03 audit diffed the live Postgres schema against `DATABASE_DESIGN.md` §1-6 table by table. Every deviation is classified below. Bugs were fixed in migration `008_phase9_schema_reconciliation.sql`; intentional divergences are recorded here so nothing is left unexplained.
+
+### Fixed as bugs (migration 008)
+
+| Deviation | Why it was a bug |
+|---|---|
+| `evaluation.evaluator_type`, `run_status`, `result_status` ENUMs never created; three columns free-text | §4 constrains these domains. Nothing stopped an invalid `evaluator_type` being written, and the code was writing `TRAJECTORY`/`BUILTIN`, neither of which is in the domain. Existing values are normalised onto `DETERMINISTIC`/`LLM_JUDGE`/`COMPOSITE` before the type change. |
+| `evaluation_run_evaluators.is_required` missing | §4 defines it as "failing this evaluator fails the case regardless of composite score". Without the column that rule was unimplementable. Now added **and** honoured by the scoring path. |
+| `evaluation_run_evaluators.created_at` missing | Plain omission. |
+| `evaluation_runs.dataset_version_id` NOT NULL | §4 makes it nullable "for pure production monitoring runs". The NOT NULL made FR-09's production-monitoring mode impossible. |
+| `evaluation_runs.run_type` nullable and never written | §4 marks it NOT NULL. Backfilled to `CANDIDATE`, defaulted, enforced, and now set by the API (`run_type` on the create-run request). |
+| `evaluation_results.score` / `duration_ms` NOT NULL | §4: "NULL if status is ERROR/SKIPPED". A crashed evaluator could not be recorded honestly — it had to be given a fabricated score. |
+| `evaluator_versions.config_hash` nullable and never written | §4 marks it NOT NULL; it is the fingerprint that makes a run reproducible (FR-14). Backfilled from existing configuration and now computed on write. |
+| `regression_events.severity` varchar despite `regression.severity` existing | The enum was created in migration 005 and then not used, so out-of-domain values (`WARNING`) were being stored. |
+| `regression_events.metric_name` / `detection_method` nullable | §5 marks both NOT NULL. |
+| `regression_events` score columns `numeric(5,4)` | §5 specifies `DECIMAL(10,4)`. `numeric(5,4)` cannot hold a metric outside 0-1, so any non-normalised metric would overflow. Widened. |
+| Four missing indexes | `idx_eval_runs_created`, `idx_eval_results_evaluator`, `idx_evidence_type`, `idx_regression_events_created` are all listed in §4-5 and were absent. |
+
+### Intentional divergence, kept
+
+| Deviation | Rationale |
+|---|---|
+| `datasets.dataset_case_steps` not created | §3 explicitly defers it: "Only build this once the trajectory matcher needs row-level SQL queries". The matcher reads the `expected_trajectory` JSONB. Build it when a query needs it. |
+| `regression_events.baseline_score` / `current_score` instead of §5's `baseline_value` / `candidate_value` | A rename only; same semantics and now the same `DECIMAL(10,4)` type. `*_score` reads better alongside `score_delta` and the API surface. Renaming back would be churn with no benefit. |
+| Extra columns on `regression_events`: `project_id`, `baseline_run_id`, `evaluator_id`, `regression_type`, `root_cause_analysis`, `acknowledged`, `acknowledged_by`, `acknowledged_at` | `project_id` and `baseline_run_id` avoid a join for the two most common queries; the acknowledgment trio implements the dashboard workflow in PRD §19; `root_cause_analysis` stores the RCA output (Decision 004). |
+| Extra columns on `evaluation_runs`: `name`, `trigger`, `overall_score`, `is_regression` | `name` and `trigger` are UI/provenance fields. `overall_score` and `is_regression` are denormalised for the run list, which would otherwise aggregate `evaluation_results` on every dashboard load. |
+| Extra columns on `evaluation_results`: `dataset_case_id`, `metadata` | `dataset_case_id` makes "which case failed" a lookup rather than a join through sessions. `metadata` holds evaluator-specific detail (match mode, observed/expected step counts) without a migration per evaluator, which is exactly the genericity §4 asks for. |
+| Extra columns on `evaluator_versions`: `code_ref`, `rubric` | `code_ref` selects the built-in evaluator implementation; `rubric` is the LLM-judge rubric §4 mentions in prose but does not give a column for. |
+| Extra columns on `evaluators`: `is_builtin`, `created_by` | Distinguishes seeded evaluators from user-defined ones; `created_by` matches the pattern used by every other versioned table. |
+| `evaluation_evidence.field_path` is `TEXT`, not `VARCHAR(255)` | In PostgreSQL `text` and `varchar(n)` are the same type with the same performance; the length cap adds no storage or speed benefit and can only truncate a deep `field_path`. |
+| Index names shortened (`idx_evidence_result` → `idx_eval_evidence_result`, `idx_eval_runs_agent_ver` → `idx_eval_runs_agent`, `idx_eval_runs_dataset_ver` → `idx_eval_runs_dataset`, `idx_reports_run` → `idx_eval_reports_run`, `idx_regression_events_run` → `idx_reg_events_run`) | Same table and same columns. Cosmetic. |
+| Additional indexes not in the design (`idx_eval_results_case`, `idx_alert_webhooks_project`, `idx_dispatches_webhook`, `idx_reg_events_project`, `idx_reg_events_severity`) | Support the extra columns above and the dashboard's filter queries. §4's index list is a minimum, not a maximum. |
+
+### Still outstanding
+
+- `regression_events.effect_size` and `p_value` remain NULL. The Welch t-test in `packages/regression/src/traject_regression/engine.py` computes them but is not on the live path, and bootstrap confidence intervals from `SYSTEM_DESIGN.md` §12 are not implemented. Tracked in Decision 004.
+- Migrations are applied by `docker-entrypoint-initdb.d`, which only runs on a **fresh** volume. There is no migration runner for an existing database; applying `00N_*.sql` to a running deployment is currently manual.
+- **Status**: Accepted.

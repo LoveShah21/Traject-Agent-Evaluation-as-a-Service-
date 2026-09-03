@@ -249,40 +249,43 @@ class TraceService:
                 try:
                     await project_service.ensure_defaults()
                     async with db_manager.pg_pool.acquire() as conn:
-                        # 1. Insert into tracing.traces
-                        trace_db_id = uuid4()
-                        await conn.execute("""
-                            INSERT INTO tracing.traces (
-                                id, trace_id, project_id, agent_version_id, start_time, end_time,
-                                status, span_count, is_complete
-                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                            ON CONFLICT (trace_id) DO UPDATE SET
-                                start_time = EXCLUDED.start_time,
-                                end_time = EXCLUDED.end_time,
-                                status = 'NORMALIZED',
-                                span_count = EXCLUDED.span_count,
-                                is_complete = EXCLUDED.is_complete;
-                        """, trace_db_id, trace_id, project_id, agent_version_id, start_time, end_time,
-                        "NORMALIZED", len(trace_spans), trajectory.is_complete)
+                        # One transaction: a reader must never observe a trace
+                        # row before its session exists and has been backfilled.
+                        async with conn.transaction():
+                            # 1. Insert into tracing.traces
+                            trace_db_id = uuid4()
+                            await conn.execute("""
+                                INSERT INTO tracing.traces (
+                                    id, trace_id, project_id, agent_version_id, start_time, end_time,
+                                    status, span_count, is_complete
+                                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                ON CONFLICT (trace_id) DO UPDATE SET
+                                    start_time = EXCLUDED.start_time,
+                                    end_time = EXCLUDED.end_time,
+                                    status = 'NORMALIZED',
+                                    span_count = EXCLUDED.span_count,
+                                    is_complete = EXCLUDED.is_complete;
+                            """, trace_db_id, trace_id, project_id, agent_version_id, start_time, end_time,
+                            "NORMALIZED", len(trace_spans), trajectory.is_complete)
 
-                        # 2. Insert into tracing.sessions
-                        await conn.execute("""
-                            INSERT INTO tracing.sessions (
-                                id, project_id, trace_id, agent_version_id, trajectory_hash,
-                                status, started_at, ended_at
-                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                            ON CONFLICT (id) DO UPDATE SET
-                                trajectory_hash = EXCLUDED.trajectory_hash,
-                                status = 'READY',
-                                started_at = EXCLUDED.started_at,
-                                ended_at = EXCLUDED.ended_at;
-                        """, session_id, project_id, trace_id, agent_version_id, trajectory.trajectory_hash,
-                        "READY", start_time, end_time)
+                            # 2. Insert into tracing.sessions
+                            await conn.execute("""
+                                INSERT INTO tracing.sessions (
+                                    id, project_id, trace_id, agent_version_id, trajectory_hash,
+                                    status, started_at, ended_at
+                                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                ON CONFLICT (id) DO UPDATE SET
+                                    trajectory_hash = EXCLUDED.trajectory_hash,
+                                    status = 'READY',
+                                    started_at = EXCLUDED.started_at,
+                                    ended_at = EXCLUDED.ended_at;
+                            """, session_id, project_id, trace_id, agent_version_id, trajectory.trajectory_hash,
+                            "READY", start_time, end_time)
 
-                        # 3. Backfill tracing.traces.session_id
-                        await conn.execute("""
-                            UPDATE tracing.traces SET session_id = $1 WHERE trace_id = $2;
-                        """, session_id, trace_id)
+                            # 3. Backfill tracing.traces.session_id
+                            await conn.execute("""
+                                UPDATE tracing.traces SET session_id = $1 WHERE trace_id = $2;
+                            """, session_id, trace_id)
                 except Exception as e:
                     logger.error(f"Error persisting trace/session to PostgreSQL: {e}")
 

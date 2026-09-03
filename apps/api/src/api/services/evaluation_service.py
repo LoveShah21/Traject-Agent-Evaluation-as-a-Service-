@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -7,6 +8,8 @@ from traject_evaluator_sdk.evaluators import (
     BUILTIN_EVALUATORS,
     TrajectoryEvaluator,
 )
+from traject_schemas.evaluators import ResultStatus
+from traject_schemas.serialization import json_dumps
 from traject_trajectory.reconstruction import SessionTrajectory
 
 from api.core.database import db_manager
@@ -14,6 +17,32 @@ from api.services.dataset_service import dataset_service
 from api.services.trace_service import trace_service
 
 logger = logging.getLogger("traject.services.evaluation")
+
+
+def compute_evaluator_config_hash(
+    code_ref: Optional[str],
+    config: Optional[Dict[str, Any]],
+    prompt_template: Optional[str],
+    rubric: Optional[Dict[str, Any]],
+    model_provider: Optional[str],
+    model_name: Optional[str],
+    temperature: Optional[float] = None,
+) -> str:
+    """Fingerprints an evaluator version so a run is reproducible (FR-14).
+
+    DATABASE_DESIGN.md §4 marks `config_hash` NOT NULL: it is what proves two
+    runs used identical evaluator configuration.
+    """
+    material = json_dumps({
+        "code_ref": code_ref or "",
+        "config": config or {},
+        "prompt_template": prompt_template or "",
+        "rubric": rubric or {},
+        "model_provider": model_provider or "",
+        "model_name": model_name or "",
+        "temperature": temperature,
+    })
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 # In-memory fallback stores for testing
 _MEM_EVALUATORS: Dict[str, Dict[str, Any]] = {}
@@ -28,10 +57,10 @@ class EvaluationService:
     async def ensure_builtin_evaluators(self, project_id: UUID):
         """Ensures standard built-in evaluators exist for a project."""
         builtins = [
-            ("Trajectory Matcher", "Evaluates tool sequence against golden trajectory", "TRAJECTORY", "trajectory_match"),
-            ("Exact Match", "Compares final agent output against expected ground truth", "BUILTIN", "exact_match"),
-            ("Safety & Policy", "Scans prompt injection markers and disallowed tools", "BUILTIN", "safety_policy"),
-            ("Tool Correctness", "Checks tool execution errors and argument integrity", "BUILTIN", "tool_correctness"),
+            ("Trajectory Matcher", "Evaluates tool sequence against golden trajectory", "DETERMINISTIC", "trajectory_match"),
+            ("Exact Match", "Compares final agent output against expected ground truth", "DETERMINISTIC", "exact_match"),
+            ("Safety & Policy", "Scans prompt injection markers and disallowed tools", "DETERMINISTIC", "safety_policy"),
+            ("Tool Correctness", "Checks tool execution errors and argument integrity", "DETERMINISTIC", "tool_correctness"),
             ("LLM Judge", "Model-graded evaluation against rubric criteria", "LLM_JUDGE", "llm_judge"),
         ]
         for name, desc, etype, code_ref in builtins:
@@ -42,7 +71,7 @@ class EvaluationService:
                     async with db_manager.pg_pool.acquire() as conn:
                         await conn.execute("""
                             INSERT INTO evaluation.evaluators (id, project_id, name, description, evaluator_type, is_builtin)
-                            VALUES ($1, $2, $3, $4, $5, true)
+                            VALUES ($1, $2, $3, $4, $5::evaluation.evaluator_type, true)
                             ON CONFLICT (project_id, name) DO NOTHING;
                         """, eval_id, project_id, name, desc, etype)
 
@@ -53,10 +82,12 @@ class EvaluationService:
                         if row:
                             e_id = row["id"]
                             await conn.execute("""
-                                INSERT INTO evaluation.evaluator_versions (id, evaluator_id, version, code_ref)
-                                VALUES ($1, $2, 1, $3)
+                                INSERT INTO evaluation.evaluator_versions (
+                                    id, evaluator_id, version, code_ref, config_hash
+                                ) VALUES ($1, $2, 1, $3, $4)
                                 ON CONFLICT (evaluator_id, version) DO NOTHING;
-                            """, ver_id, e_id, code_ref)
+                            """, ver_id, e_id, code_ref,
+                            compute_evaluator_config_hash(code_ref, {}, None, None, None, None))
                 except Exception as e:
                     logger.warning(f"Error ensuring builtin evaluator '{name}': {e}")
 
@@ -91,7 +122,7 @@ class EvaluationService:
                 async with db_manager.pg_pool.acquire() as conn:
                     row = await conn.fetchrow("""
                         INSERT INTO evaluation.evaluators (id, project_id, name, description, evaluator_type, is_builtin)
-                        VALUES ($1, $2, $3, $4, $5, $6)
+                        VALUES ($1, $2, $3, $4, $5::evaluation.evaluator_type, $6)
                         RETURNING *;
                     """, eval_id, project_id, name, description, evaluator_type, is_builtin)
                     return dict(row)
@@ -118,20 +149,25 @@ class EvaluationService:
         prompt_template: Optional[str] = None,
         rubric: Optional[Dict[str, Any]] = None,
         model_provider: Optional[str] = None,
-        model_name: Optional[str] = None
+        model_name: Optional[str] = None,
+        temperature: Optional[float] = None
     ) -> Dict[str, Any]:
         ver_id = uuid4()
         cfg = config or {}
+        config_hash = compute_evaluator_config_hash(
+            code_ref, cfg, prompt_template, rubric, model_provider, model_name, temperature
+        )
         if db_manager.pg_pool:
             try:
                 async with db_manager.pg_pool.acquire() as conn:
                     row = await conn.fetchrow("""
                         INSERT INTO evaluation.evaluator_versions (
-                            id, evaluator_id, version, code_ref, config, prompt_template, rubric, model_provider, model_name
-                        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9)
+                            id, evaluator_id, version, code_ref, config, prompt_template, rubric,
+                            model_provider, model_name, temperature, config_hash
+                        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11)
                         RETURNING *;
                     """, ver_id, evaluator_id, version, code_ref, cfg, prompt_template,
-                    rubric, model_provider, model_name)
+                    rubric, model_provider, model_name, temperature, config_hash)
                     return dict(row)
             except Exception as e:
                 logger.error(f"Error creating evaluator version: {e}")
@@ -145,7 +181,9 @@ class EvaluationService:
             "prompt_template": prompt_template,
             "rubric": rubric,
             "model_provider": model_provider,
-            "model_name": model_name
+            "model_name": model_name,
+            "temperature": temperature,
+            "config_hash": config_hash
         }
         _MEM_EVALUATOR_VERSIONS[str(ver_id)] = res
         return res
@@ -157,7 +195,8 @@ class EvaluationService:
         agent_version_id: UUID,
         evaluator_configs: List[Dict[str, Any]],
         name: Optional[str] = None,
-        trigger: str = "MANUAL"
+        trigger: str = "MANUAL",
+        run_type: str = "CANDIDATE"
     ) -> Dict[str, Any]:
         """Creates an evaluation run, links evaluators with weights, and executes the run."""
         run_id = uuid4()
@@ -169,18 +208,21 @@ class EvaluationService:
                     async with conn.transaction():
                         await conn.execute("""
                             INSERT INTO evaluation.evaluation_runs (
-                                id, project_id, dataset_version_id, agent_version_id, name, trigger, status
-                            ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING');
-                        """, run_id, project_id, dataset_version_id, agent_version_id, run_name, trigger)
+                                id, project_id, dataset_version_id, agent_version_id,
+                                name, trigger, status, run_type
+                            ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING',
+                                      $7::evaluation.run_type);
+                        """, run_id, project_id, dataset_version_id, agent_version_id,
+                        run_name, trigger, run_type.upper())
 
                         for ec in evaluator_configs:
                             ev_id = UUID(str(ec["evaluator_version_id"]))
                             weight = float(ec.get("weight", 1.0))
                             await conn.execute("""
                                 INSERT INTO evaluation.evaluation_run_evaluators (
-                                    id, evaluation_run_id, evaluator_version_id, weight
-                                ) VALUES ($1, $2, $3, $4);
-                            """, uuid4(), run_id, ev_id, weight)
+                                    id, evaluation_run_id, evaluator_version_id, weight, is_required
+                                ) VALUES ($1, $2, $3, $4, $5);
+                            """, uuid4(), run_id, ev_id, weight, bool(ec.get("is_required", False)))
             except Exception as e:
                 logger.error(f"Error creating evaluation run in DB: {e}")
 
@@ -192,6 +234,7 @@ class EvaluationService:
             "agent_version_id": str(agent_version_id),
             "name": run_name,
             "trigger": trigger,
+            "run_type": run_type.upper(),
             "status": "PENDING",
             "overall_score": None,
             "is_regression": False,
@@ -282,11 +325,15 @@ class EvaluationService:
 
         evaluator_scores_weighted: List[tuple] = []  # (score, weight)
         all_results: List[Dict[str, Any]] = []
+        # Cases a required evaluator failed. DATABASE_DESIGN.md §4: a required
+        # evaluator failing fails the case regardless of the composite score.
+        failed_required_cases: set = set()
 
         for ec in evaluator_configs:
             eval_ver_id = ec.get("evaluator_version_id")
             code_ref = ec.get("code_ref") or ec.get("evaluator_type") or "trajectory_match"
             weight = float(ec.get("weight", 1.0))
+            is_required = bool(ec.get("is_required", False))
             config = ec.get("config", {})
 
             # Instantiate evaluator
@@ -327,6 +374,8 @@ class EvaluationService:
 
                 eval_result = await evaluator_instance.evaluate(trajectory, reference=ref_payload)
                 case_scores.append(eval_result.score)
+                if is_required and eval_result.status == ResultStatus.FAILED:
+                    failed_required_cases.add(case_key)
 
                 # Persist evaluation result
                 result_id = uuid4()
@@ -357,7 +406,8 @@ class EvaluationService:
                                 INSERT INTO evaluation.evaluation_results (
                                     id, evaluation_run_id, session_id, evaluator_version_id,
                                     dataset_case_id, score, status, duration_ms, metadata
-                                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb);
+                                ) VALUES ($1, $2, $3, $4, $5, $6,
+                                          $7::evaluation.result_status, $8, $9::jsonb);
                             """, result_id, run_id, UUID(str(session_id)), UUID(str(eval_ver_id)),
                             UUID(str(case.get("id"))) if case.get("id") else None,
                             eval_result.score, eval_result.status.value, eval_result.duration_ms,
@@ -381,6 +431,15 @@ class EvaluationService:
         # Compute overall composite weighted score: sum(w_i * S_i) / sum(w_i)
         total_weight = sum(w for _, w in evaluator_scores_weighted)
         overall_score = sum(s * w for s, w in evaluator_scores_weighted) / max(total_weight, 1.0)
+
+        # A required evaluator failing zeroes out that case's contribution.
+        if failed_required_cases and cases:
+            surviving = max(0, len(cases) - len(failed_required_cases))
+            overall_score = overall_score * (surviving / len(cases))
+            logger.info(
+                f"Run {run_id}: {len(failed_required_cases)} case(s) failed a required "
+                f"evaluator; composite score scaled to {overall_score:.4f}"
+            )
         overall_score = round(overall_score, 4)
 
         end_time = datetime.now(timezone.utc)
