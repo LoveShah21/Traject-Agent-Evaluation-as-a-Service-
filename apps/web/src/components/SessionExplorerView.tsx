@@ -33,7 +33,9 @@ export const SessionExplorerView: React.FC<SessionExplorerViewProps> = ({ sessio
     setExpandedSpanIds((prev) => ({ ...prev, [spanId]: !prev[spanId] }));
   };
 
-  const handleCopyHash = (hash: string) => {
+  // trajectory_hash is nullable until session reconstruction completes.
+  const handleCopyHash = (hash: string | null) => {
+    if (!hash) return;
     navigator.clipboard.writeText(hash);
     setCopiedHash(true);
     setTimeout(() => setCopiedHash(false), 2000);
