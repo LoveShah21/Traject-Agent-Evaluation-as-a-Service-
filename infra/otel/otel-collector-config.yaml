@@ -29,6 +29,9 @@ exporters:
     # default protobuf encoding and gzip compression must both be disabled.
     encoding: json
     compression: none
+    # The ingestion route is role-gated (SYSTEM_DESIGN §15 service credential).
+    headers:
+      Authorization: "Bearer ${env:TRAJECT_INGEST_API_KEY}"
     tls:
       insecure: true
   debug:

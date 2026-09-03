@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.core.security import require_engineer
 from pydantic import BaseModel, Field
 from api.services.dataset_service import dataset_service
 
@@ -35,7 +36,7 @@ async def list_datasets(project_id: Optional[UUID] = Query(None)):
     return {"datasets": datasets, "count": len(datasets)}
 
 
-@router.post("/datasets")
+@router.post("/datasets", dependencies=[Depends(require_engineer)])
 async def create_dataset(req: CreateDatasetRequest):
     """Creates a new dataset container."""
     dataset = await dataset_service.create_dataset(
@@ -55,7 +56,7 @@ async def get_dataset(dataset_id: str):
     return dataset
 
 
-@router.post("/datasets/{dataset_id}/versions")
+@router.post("/datasets/{dataset_id}/versions", dependencies=[Depends(require_engineer)])
 async def create_dataset_version(dataset_id: UUID, req: CreateDatasetVersionRequest):
     """Publishes an immutable dataset version with its golden test cases and computes manifest_hash."""
     cases_dict = [c.model_dump() for c in req.cases]

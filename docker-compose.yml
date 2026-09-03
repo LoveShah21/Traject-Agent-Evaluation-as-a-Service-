@@ -17,6 +17,7 @@ services:
       - ./infra/postgres/migrations/004_phase5_regression.sql:/docker-entrypoint-initdb.d/04_migration.sql:ro
       - ./infra/postgres/migrations/005_phase6_hardening_rbac.sql:/docker-entrypoint-initdb.d/05_migration.sql:ro
       - ./infra/postgres/migrations/006_phase3_report_object_storage.sql:/docker-entrypoint-initdb.d/06_migration.sql:ro
+      - ./infra/postgres/migrations/007_phase5_api_keys_rbac.sql:/docker-entrypoint-initdb.d/07_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traject -d traject"]
@@ -87,6 +88,8 @@ services:
     container_name: traject-otel-collector
     restart: unless-stopped
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    environment:
+      TRAJECT_INGEST_API_KEY: ${TRAJECT_INGEST_API_KEY:-traject_dev_collector_key}
     ports:
       - "4317:4317" # OTLP gRPC receiver
       - "4318:4318" # OTLP HTTP receiver
@@ -130,6 +133,7 @@ services:
       OBJECT_STORAGE_ACCESS_KEY: traject
       OBJECT_STORAGE_SECRET_KEY: traject_secret
       OBJECT_STORAGE_BUCKET: traject-reports
+      AUTH_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -175,6 +179,7 @@ services:
       OBJECT_STORAGE_ACCESS_KEY: traject
       OBJECT_STORAGE_SECRET_KEY: traject_secret
       OBJECT_STORAGE_BUCKET: traject-reports
+      AUTH_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -195,12 +200,16 @@ services:
     build:
       context: apps/web
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_API_KEY: ${TRAJECT_WEB_API_KEY:-traject_dev_engineer_key}
     container_name: traject-web
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_API_KEY: ${TRAJECT_WEB_API_KEY:-traject_dev_engineer_key}
     depends_on:
       api:
         condition: service_healthy

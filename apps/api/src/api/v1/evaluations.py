@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.core.security import require_engineer
 from pydantic import BaseModel, Field
 from api.services.evaluation_service import evaluation_service
 
@@ -42,7 +43,7 @@ class TriggerEvaluationRunRequest(BaseModel):
     evaluators: List[EvaluatorRunConfig]
 
 
-@router.post("/evaluators")
+@router.post("/evaluators", dependencies=[Depends(require_engineer)])
 async def create_evaluator(req: CreateEvaluatorRequest):
     """Creates a custom evaluator definition."""
     evaluator = await evaluation_service.create_evaluator(
@@ -55,7 +56,7 @@ async def create_evaluator(req: CreateEvaluatorRequest):
     return evaluator
 
 
-@router.post("/evaluators/{evaluator_id}/versions")
+@router.post("/evaluators/{evaluator_id}/versions", dependencies=[Depends(require_engineer)])
 async def create_evaluator_version(evaluator_id: UUID, req: CreateEvaluatorVersionRequest):
     """Publishes a new immutable evaluator version with configuration or rubric."""
     version = await evaluation_service.create_evaluator_version(
@@ -71,7 +72,7 @@ async def create_evaluator_version(evaluator_id: UUID, req: CreateEvaluatorVersi
     return version
 
 
-@router.post("/evaluation-runs")
+@router.post("/evaluation-runs", dependencies=[Depends(require_engineer)])
 async def trigger_evaluation_run(req: TriggerEvaluationRunRequest):
     """Triggers an immutable evaluation run against a dataset version with weighted composite evaluators."""
     eval_configs = [e.model_dump() for e in req.evaluators]

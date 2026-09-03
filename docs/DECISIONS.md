@@ -81,3 +81,22 @@ are **not** produced; the pointer table supports them but no generator exists.
 
 Production deployments point `OBJECT_STORAGE_ENDPOINT` at a managed S3-compatible
 service instead of MinIO; no code change is required.
+
+---
+
+## Decision 006: API-Key RBAC for the MVP, OIDC Deferred
+- **Date**: 2026-09-03
+- **Context**: `SYSTEM_DESIGN.md` §15 requires "JWT/OIDC authentication for users and service credentials for ingestion" plus "workspace/project-level authorization on every resource query". `PRD.md` §19's scope note narrows the MVP to "a single workspace, API-key-auth mode for milestones 1-6, with RBAC/OIDC ... completed in the Hardening phase". Before this change the API had no `securitySchemes`, no `Depends`, and no endpoint that could return 401 or 403 — `identity.workspace_members` existed but nothing consumed it.
+- **Decision**: Implement the API-key half of §15 now and defer OIDC.
+  - `identity.api_keys` (migration `007_phase5_api_keys_rbac.sql`) stores SHA-256 key hashes; plaintext keys are never persisted.
+  - `apps/api/src/api/core/security.py` resolves `Authorization: Bearer <key>` to a user, then to that user's `identity.workspace_members` role for the workspace owning the project named in the request path, query or body.
+  - Role hierarchy OWNER > ADMIN > ENGINEER > VIEWER. Read routes require VIEWER; every write route (project/agent/dataset/evaluator creation, evaluation runs, webhook registration, regression acknowledgment, OTLP ingestion) requires ENGINEER.
+  - `/health` and `/health/ready` stay unauthenticated so Kubernetes probes work.
+  - The OTel Collector authenticates to the ingestion route with a dedicated service credential (`TRAJECT_INGEST_API_KEY`), matching §15's "service credentials for ingestion".
+- **Deviations from spec, stated plainly**:
+  1. **No OIDC/JWT.** There is no login flow, token issuance, expiry or refresh. Keys are long-lived bearer secrets.
+  2. **The dashboard's key is visible to the browser.** Next.js inlines `NEXT_PUBLIC_*` at build time, so the key baked into the web image is readable by anyone who loads the page. It defaults to the ENGINEER key so the acknowledge action works. This is acceptable only for a local/demo deployment; closing it requires the OIDC login flow, after which the browser holds a short-lived user token instead.
+  3. **Development keys are committed.** Migration 007 seeds four known keys, documented in `.env.example`. They must be rotated or removed before any real deployment.
+  4. **`AUTH_ENABLED=false` disables all checks.** It exists for single-user local development and for the in-process test suite, which has no database to resolve a key against. It defaults to `true`.
+- **Not implemented from §15**: encryption at rest/in transit, secret-manager storage for LLM keys, trace attribute redaction, and audit logging of permission changes.
+- **Status**: Accepted as the MVP position; OIDC is the follow-up that closes deviations 1 and 2.

@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from api.core.security import require_engineer
 from pydantic import BaseModel
 from api.services.regression_service import regression_service
 from api.services.notification_service import notification_service
@@ -34,7 +35,7 @@ async def list_regressions(
     return {"regressions": regressions, "count": len(regressions)}
 
 
-@router.post("/regressions/{event_id}/acknowledge")
+@router.post("/regressions/{event_id}/acknowledge", dependencies=[Depends(require_engineer)])
 async def acknowledge_regression(event_id: str, req: Optional[AcknowledgeRequest] = None):
     """Acknowledges an active regression alert."""
     ack_by = req.acknowledged_by if req else None
@@ -55,7 +56,7 @@ async def get_evaluation_report(evaluation_run_id: str):
 
 # ─── FR-16: Outbound Webhook Management ──────────────────────────────────────
 
-@router.post("/webhooks")
+@router.post("/webhooks", dependencies=[Depends(require_engineer)])
 async def register_webhook(req: WebhookCreateRequest):
     """
     FR-16: Registers an outbound alert webhook for a project.

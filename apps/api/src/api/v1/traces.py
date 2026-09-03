@@ -1,12 +1,13 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from api.core.security import require_engineer
 from api.services.trace_service import trace_service
 
 router = APIRouter(prefix="/traces")
 
 
-@router.post("/otlp")
+@router.post("/otlp", dependencies=[Depends(require_engineer)])
 async def ingest_otlp_traces(request: Request):
     """Ingests OpenTelemetry OTLP trace payloads (JSON)."""
     try:

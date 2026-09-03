@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     OBJECT_STORAGE_BUCKET: str = "traject-reports"
     OBJECT_STORAGE_REGION: str = "us-east-1"
 
+    # Authentication / RBAC — SYSTEM_DESIGN.md §15, PRD §19 (FR-13).
+    # Only set AUTH_ENABLED=false for single-user local development; it removes
+    # every authorization check.
+    AUTH_ENABLED: bool = True
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

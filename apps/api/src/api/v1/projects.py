@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from api.core.security import require_engineer
 from pydantic import BaseModel
 from api.services.project_service import project_service
 
@@ -35,7 +36,7 @@ async def list_projects():
     return {"projects": projects, "count": len(projects)}
 
 
-@router.post("/projects")
+@router.post("/projects", dependencies=[Depends(require_engineer)])
 async def create_project(req: CreateProjectRequest):
     """Creates a new project."""
     project = await project_service.create_project(
@@ -47,7 +48,7 @@ async def create_project(req: CreateProjectRequest):
     return project
 
 
-@router.post("/projects/{project_id}/agents")
+@router.post("/projects/{project_id}/agents", dependencies=[Depends(require_engineer)])
 async def create_agent(project_id: UUID, req: CreateAgentRequest):
     """Creates an agent under a project."""
     agent = await project_service.create_agent(
@@ -58,7 +59,7 @@ async def create_agent(project_id: UUID, req: CreateAgentRequest):
     return agent
 
 
-@router.post("/agents/{agent_id}/versions")
+@router.post("/agents/{agent_id}/versions", dependencies=[Depends(require_engineer)])
 async def create_agent_version(agent_id: UUID, req: CreateAgentVersionRequest):
     """Publishes a new immutable agent version."""
     agent_ver = await project_service.create_agent_version(
