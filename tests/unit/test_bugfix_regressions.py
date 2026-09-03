@@ -193,3 +193,22 @@ def test_span_deduplication_collapses_redelivered_spans():
 
     spans = [{"span_id": "a"}, {"span_id": "b"}, {"span_id": "a"}]
     assert [s["span_id"] for s in trace_service._dedupe_spans(spans)] == ["a", "b"]
+
+
+# ── Bug 6: report persistence — object storage pointers, not bodies ─────────
+
+def test_report_storage_key_follows_the_database_design_layout():
+    from api.services.storage_service import storage_service
+
+    key = storage_service.report_key("11111111-2222-3333-4444-555555555555", "json")
+    assert key == "reports/run_11111111-2222-3333-4444-555555555555/report.json"
+
+
+def test_compose_defines_an_object_store_and_wires_it_into_the_api():
+    with open("docker-compose.yml", encoding="utf-8") as f:
+        compose = yaml.safe_load(f)
+
+    assert "minio" in compose["services"], "DATABASE_DESIGN §5 requires object storage"
+    api_env = compose["services"]["api"]["environment"]
+    assert api_env["OBJECT_STORAGE_ENDPOINT"].startswith("http://minio:")
+    assert api_env["OBJECT_STORAGE_BUCKET"]

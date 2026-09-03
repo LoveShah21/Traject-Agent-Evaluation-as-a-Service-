@@ -6,6 +6,8 @@ from uuid import UUID, uuid4
 from api.core.database import db_manager
 from api.services.evaluation_service import evaluation_service
 from api.services.notification_service import notification_service
+from api.services.storage_service import storage_service
+from traject_schemas.serialization import json_dumps, json_loads
 from traject_regression import (
     analyze_root_cause,
     evaluate_spc_rules,
@@ -17,10 +19,13 @@ logger = logging.getLogger("traject.services.regression")
 
 # In-memory fallback stores
 _MEM_REGRESSION_EVENTS: Dict[str, Dict[str, Any]] = {}
-_MEM_EVALUATION_REPORTS: Dict[str, Dict[str, Any]] = {}
+_MEM_EVALUATION_REPORTS: Dict[str, List[Dict[str, Any]]] = {}
 
 # The metric the composite run score represents, recorded on every event.
 METRIC_NAME = "composite_score"
+
+# `report_type` recorded on every generated artifact (DATABASE_DESIGN.md §5).
+REPORT_TYPE = "regression_summary"
 
 # The SPC module grades severity as CRITICAL / WARNING / INFO, but the
 # `regression.severity` domain in DATABASE_DESIGN.md §5 is
@@ -180,32 +185,66 @@ class RegressionService:
             except Exception as e:
                 logger.error(f"Error dispatching regression notification: {e}")
 
-        # 7. Persist Evaluation Report
-        report_id = uuid4()
-        _MEM_EVALUATION_REPORTS[str(run_id)] = {
-            "id": str(report_id),
-            "evaluation_run_id": str(run_id),
-            "summary": report_output.summary_json,
-            "report_markdown": report_output.report_markdown,
-            "generated_at": datetime.now(timezone.utc).isoformat()
-        }
-
-        if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    await conn.execute("""
-                        INSERT INTO regression.evaluation_reports (
-                            id, evaluation_run_id, summary, report_markdown
-                        ) VALUES ($1, $2, $3::jsonb, $4)
-                        ON CONFLICT (evaluation_run_id) DO UPDATE SET
-                            summary = EXCLUDED.summary,
-                            report_markdown = EXCLUDED.report_markdown,
-                            generated_at = now();
-                    """, report_id, run_id, report_output.summary_json, report_output.report_markdown)
-            except Exception as e:
-                logger.error(f"Error saving evaluation report to DB: {e}")
+        # 7. Persist the report artifacts to object storage and record pointers.
+        await self._persist_report(run_id, report_output)
 
         return report_output
+
+    async def _persist_report(
+        self,
+        run_id: UUID,
+        report_output: EvaluationReportOutput
+    ) -> List[Dict[str, Any]]:
+        """Writes report artifacts to object storage and records pointer rows.
+
+        DATABASE_DESIGN.md §5 keeps the report body in object storage and stores
+        only `report_type` / `storage_key` / `format` in Postgres, so one row is
+        written per emitted format.
+        """
+        artifacts = [
+            ("json", json_dumps(report_output.summary_json)),
+            ("md", report_output.report_markdown or ""),
+        ]
+
+        written: List[Dict[str, Any]] = []
+        for fmt, body in artifacts:
+            key = storage_service.report_key(str(run_id), fmt)
+            stored_key = storage_service.put_object(key, body, fmt)
+            if stored_key is None:
+                logger.error(
+                    f"Report artifact '{key}' could not be written to object storage; "
+                    f"no pointer row will be recorded for format '{fmt}'"
+                )
+                continue
+            written.append({
+                "id": str(uuid4()),
+                "evaluation_run_id": str(run_id),
+                "report_type": REPORT_TYPE,
+                "storage_key": stored_key,
+                "format": fmt,
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+            })
+
+        _MEM_EVALUATION_REPORTS[str(run_id)] = written
+
+        if db_manager.pg_pool and written:
+            try:
+                async with db_manager.pg_pool.acquire() as conn:
+                    for row in written:
+                        await conn.execute("""
+                            INSERT INTO regression.evaluation_reports (
+                                id, evaluation_run_id, report_type, storage_key, format
+                            ) VALUES ($1, $2, $3, $4, $5)
+                            ON CONFLICT (evaluation_run_id, format) DO UPDATE SET
+                                report_type = EXCLUDED.report_type,
+                                storage_key = EXCLUDED.storage_key,
+                                generated_at = now();
+                        """, UUID(row["id"]), run_id, row["report_type"],
+                        row["storage_key"], row["format"])
+            except Exception as e:
+                logger.error(f"Error saving evaluation report pointers to DB: {e}")
+
+        return written
 
     async def list_regressions(
         self,
@@ -274,19 +313,51 @@ class RegressionService:
         return event
 
     async def get_report(self, run_id: str) -> Optional[Dict[str, Any]]:
-        """Retrieves evaluation report summary and Markdown for a run."""
+        """Retrieves a run's report: pointer rows from Postgres, bodies from object storage."""
+        pointers: List[Dict[str, Any]] = []
         if db_manager.pg_pool:
             try:
                 async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        SELECT * FROM regression.evaluation_reports WHERE evaluation_run_id = $1;
+                    rows = await conn.fetch("""
+                        SELECT * FROM regression.evaluation_reports
+                        WHERE evaluation_run_id = $1
+                        ORDER BY format;
                     """, UUID(run_id))
-                    if row:
-                        return dict(row)
+                    pointers = [dict(r) for r in rows]
             except Exception as e:
                 logger.error(f"Error fetching evaluation report: {e}")
 
-        return _MEM_EVALUATION_REPORTS.get(run_id)
+        if not pointers:
+            pointers = _MEM_EVALUATION_REPORTS.get(run_id) or []
+
+        if not pointers:
+            return None
+
+        artifacts: Dict[str, Any] = {}
+        for pointer in pointers:
+            fmt = pointer.get("format")
+            key = pointer.get("storage_key")
+            if not key:
+                continue
+            body = storage_service.get_object(key)
+            if body is None:
+                continue
+            artifacts[fmt] = json_loads(body) if fmt == "json" else body
+
+        return {
+            "evaluation_run_id": run_id,
+            "artifacts": [
+                {
+                    "report_type": p.get("report_type"),
+                    "storage_key": p.get("storage_key"),
+                    "format": p.get("format"),
+                    "generated_at": str(p.get("generated_at")),
+                }
+                for p in pointers
+            ],
+            "summary": artifacts.get("json"),
+            "report_markdown": artifacts.get("md"),
+        }
 
 
 regression_service = RegressionService()

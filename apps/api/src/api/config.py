@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     REDIS_STREAM_KEY: str = "traject:traces:stream"
     REDIS_EVAL_STREAM_KEY: str = "traject:evals:stream"
 
+    # Object storage (S3-compatible; MinIO locally) — DATABASE_DESIGN.md §5
+    OBJECT_STORAGE_ENDPOINT: str = "http://localhost:9002"
+    OBJECT_STORAGE_ACCESS_KEY: str = "traject"
+    OBJECT_STORAGE_SECRET_KEY: str = "traject_secret"
+    OBJECT_STORAGE_BUCKET: str = "traject-reports"
+    OBJECT_STORAGE_REGION: str = "us-east-1"
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

@@ -16,6 +16,7 @@ services:
       - ./infra/postgres/migrations/003_phase4_evaluation.sql:/docker-entrypoint-initdb.d/03_migration.sql:ro
       - ./infra/postgres/migrations/004_phase5_regression.sql:/docker-entrypoint-initdb.d/04_migration.sql:ro
       - ./infra/postgres/migrations/005_phase6_hardening_rbac.sql:/docker-entrypoint-initdb.d/05_migration.sql:ro
+      - ./infra/postgres/migrations/006_phase3_report_object_storage.sql:/docker-entrypoint-initdb.d/06_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traject -d traject"]
@@ -58,6 +59,26 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  minio:
+    image: minio/minio:RELEASE.2024-09-13T20-26-02Z
+    container_name: traject-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9002:9000"   # S3 API (9000 is taken by ClickHouse native)
+      - "9001:9001"   # MinIO console
+    environment:
+      MINIO_ROOT_USER: traject
+      MINIO_ROOT_PASSWORD: traject_secret
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
 
   otel-collector:
     build:
@@ -105,12 +126,18 @@ services:
       REDIS_PORT: 6379
       REDIS_STREAM_KEY: traject:traces:stream
       REDIS_EVAL_STREAM_KEY: traject:evals:stream
+      OBJECT_STORAGE_ENDPOINT: http://minio:9000
+      OBJECT_STORAGE_ACCESS_KEY: traject
+      OBJECT_STORAGE_SECRET_KEY: traject_secret
+      OBJECT_STORAGE_BUCKET: traject-reports
     depends_on:
       postgres:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
@@ -144,12 +171,18 @@ services:
       REDIS_PORT: 6379
       REDIS_STREAM_KEY: traject:traces:stream
       REDIS_EVAL_STREAM_KEY: traject:evals:stream
+      OBJECT_STORAGE_ENDPOINT: http://minio:9000
+      OBJECT_STORAGE_ACCESS_KEY: traject
+      OBJECT_STORAGE_SECRET_KEY: traject_secret
+      OBJECT_STORAGE_BUCKET: traject-reports
     depends_on:
       postgres:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import os,socket; [socket.create_connection((h,p),3).close() for h,p in ((os.environ['POSTGRES_HOST'],5432),(os.environ['CLICKHOUSE_HOST'],8123),(os.environ['REDIS_HOST'],6379))]"]
@@ -175,3 +208,4 @@ volumes:
   postgres_data:
   clickhouse_data:
   redis_data:
+  minio_data:

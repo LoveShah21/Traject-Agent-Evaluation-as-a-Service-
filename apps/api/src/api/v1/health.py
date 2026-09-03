@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 from api.core.database import db_manager
+from api.services.storage_service import storage_service
 
 router = APIRouter()
 
@@ -16,7 +17,8 @@ async def readiness_check():
     checks = {
         "postgres": False,
         "clickhouse": False,
-        "redis": False
+        "redis": False,
+        "object_storage": False
     }
 
     if db_manager.pg_pool:
@@ -41,6 +43,11 @@ async def readiness_check():
             checks["redis"] = True
         except Exception:
             checks["redis"] = False
+
+    try:
+        checks["object_storage"] = storage_service.health()
+    except Exception:
+        checks["object_storage"] = False
 
     is_ready = all(checks.values())
     return {

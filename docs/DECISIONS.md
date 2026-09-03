@@ -55,3 +55,29 @@ This document records key design decisions, schema adaptations, and deviations f
 - **Rationale**: Avoided adding a seventh compose service during MVP build-out. This is a cost/scope trade, not a design improvement.
 - **Remediation**: add MinIO to `docker-compose.yml`, write report artefacts to `reports/run_<id>/`, store the returned key in `storage_key`, and restore the NOT NULL constraints.
 - **Status**: Accepted as a temporary deviation; scheduled for reversal.
+
+### Decision 005 — Resolution (2026-09-03)
+
+The deviation above is **closed**. MinIO was added to `docker-compose.yml` as the
+local S3-compatible object store, and report artifacts now follow
+`DATABASE_DESIGN.md` §5:
+
+- `apps/api/src/api/services/storage_service.py` writes each artifact to
+  `reports/run_<id>/report.<format>` in the `traject-reports` bucket.
+- `regression.evaluation_reports` stores one pointer row per (run, format) with
+  `report_type`, `storage_key` and `format` populated; migration
+  `006_phase3_report_object_storage.sql` restores their NOT NULL contract and
+  replaces `UNIQUE (evaluation_run_id)` with `UNIQUE (evaluation_run_id, format)`.
+- `summary` and `report_markdown` are no longer written. They are retained as
+  deprecated, commented columns rather than dropped, so existing rows are not
+  destroyed; the two columns should be removed once no deployment depends on them.
+- `GET /api/v1/reports/{run_id}` returns the pointer list and streams the bodies
+  back out of object storage.
+- `/health/ready` now includes an `object_storage` check, so the store being
+  unreachable makes the API report degraded rather than silently losing reports.
+
+Formats emitted are `json` and `md`. `csv` and `pdf` from §5's example key layout
+are **not** produced; the pointer table supports them but no generator exists.
+
+Production deployments point `OBJECT_STORAGE_ENDPOINT` at a managed S3-compatible
+service instead of MinIO; no code change is required.
