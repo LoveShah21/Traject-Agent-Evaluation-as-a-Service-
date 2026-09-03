@@ -19,6 +19,36 @@ logger = logging.getLogger("traject.services.regression")
 _MEM_REGRESSION_EVENTS: Dict[str, Dict[str, Any]] = {}
 _MEM_EVALUATION_REPORTS: Dict[str, Dict[str, Any]] = {}
 
+# The metric the composite run score represents, recorded on every event.
+METRIC_NAME = "composite_score"
+
+# The SPC module grades severity as CRITICAL / WARNING / INFO, but the
+# `regression.severity` domain in DATABASE_DESIGN.md §5 is
+# LOW / MEDIUM / HIGH / CRITICAL — and the FR-16 dispatcher ranks severities
+# against that same domain. Translate once, here, at the persistence boundary.
+_SPC_SEVERITY_MAP = {
+    "CRITICAL": "CRITICAL",
+    "WARNING": "MEDIUM",
+    "INFO": "LOW",
+}
+
+
+def map_spc_severity(spc_severity: str) -> str:
+    """Maps an SPC severity label onto the `regression.severity` domain."""
+    return _SPC_SEVERITY_MAP.get(str(spc_severity).upper(), "LOW")
+
+
+def derive_detection_method(spc_metrics: Any, delta: float) -> str:
+    """Names the rule that actually fired, for `regression_events.detection_method`."""
+    rules = " ".join(spc_metrics.triggered_rules).lower()
+    if "lower control limit" in rules:
+        return "shewhart_3sigma"
+    if "2-sigma" in rules:
+        return "shewhart_2sigma"
+    if "western electric" in rules:
+        return "western_electric"
+    return "threshold"
+
 
 class RegressionService:
     async def analyze_and_report_run(self, run_id: UUID) -> EvaluationReportOutput:
@@ -31,12 +61,16 @@ class RegressionService:
         project_id = run.get("project_id")
         dataset_version_id = run.get("dataset_version_id")
 
-        # 1. Fetch historical completed runs for this project/dataset
+        # 1. Fetch historical completed runs for this project/dataset.
+        # `id` comes back as a uuid.UUID from asyncpg and as a str from the
+        # in-memory fallback store, so both sides are normalised before
+        # comparing — otherwise the candidate run stays in its own baseline
+        # history and is compared against itself.
         all_runs = await evaluation_service.list_runs(project_id=UUID(str(project_id)) if project_id else None)
         past_runs = [
             r for r in all_runs
-            if r.get("id") != str(run_id)
-            and r.get("status") == "COMPLETED"
+            if str(r.get("id")) != str(run_id)
+            and str(r.get("status")) == "COMPLETED"
             and r.get("overall_score") is not None
         ]
 
@@ -72,6 +106,21 @@ class RegressionService:
         # 6. If Regression Detected, persist regression event
         if report_output.is_regression:
             delta = round(current_score - (baseline_score or current_score), 4)
+            relative_delta = (
+                round(delta / baseline_score, 4)
+                if baseline_score not in (None, 0)
+                else None
+            )
+            severity = map_spc_severity(report_output.severity)
+            detection_method = derive_detection_method(spc_metrics, delta)
+            message = (
+                f"{METRIC_NAME} fell from {baseline_score:.4f} to {current_score:.4f} "
+                f"({delta:+.4f})" if baseline_score is not None
+                else f"{METRIC_NAME} at {current_score:.4f} with no prior baseline"
+            )
+            if spc_metrics.triggered_rules:
+                message += " | " + "; ".join(spc_metrics.triggered_rules)
+
             event_id = uuid4()
             event_record = {
                 "id": str(event_id),
@@ -79,10 +128,17 @@ class RegressionService:
                 "evaluation_run_id": str(run_id),
                 "baseline_run_id": str(baseline_run["id"]) if baseline_run else None,
                 "regression_type": "SCORE_DROP",
-                "severity": report_output.severity,
+                "severity": severity,
                 "baseline_score": baseline_score,
                 "current_score": current_score,
                 "score_delta": delta,
+                "metric_name": METRIC_NAME,
+                "absolute_delta": delta,
+                "relative_delta": relative_delta,
+                "confidence_lower": spc_metrics.lcl,
+                "confidence_upper": spc_metrics.ucl,
+                "detection_method": detection_method,
+                "message": message,
                 "root_cause_analysis": rca_result.model_dump(),
                 "acknowledged": False,
                 "created_at": datetime.now(timezone.utc).isoformat()
@@ -96,12 +152,17 @@ class RegressionService:
                             INSERT INTO regression.regression_events (
                                 id, project_id, evaluation_run_id, baseline_run_id,
                                 regression_type, severity, baseline_score, current_score,
-                                score_delta, root_cause_analysis
-                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb);
+                                score_delta, root_cause_analysis,
+                                metric_name, absolute_delta, relative_delta,
+                                confidence_lower, confidence_upper, detection_method, message
+                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
+                                      $11, $12, $13, $14, $15, $16, $17);
                         """, event_id, UUID(str(project_id)), run_id,
                         UUID(str(baseline_run["id"])) if baseline_run else None,
-                        "SCORE_DROP", report_output.severity, baseline_score, current_score,
-                        delta, json.dumps(rca_result.model_dump()))
+                        "SCORE_DROP", severity, baseline_score, current_score,
+                        delta, rca_result.model_dump(),
+                        METRIC_NAME, delta, relative_delta,
+                        spc_metrics.lcl, spc_metrics.ucl, detection_method, message)
 
                         # Mark evaluation_runs.is_regression = true
                         await conn.execute("""
@@ -140,7 +201,7 @@ class RegressionService:
                             summary = EXCLUDED.summary,
                             report_markdown = EXCLUDED.report_markdown,
                             generated_at = now();
-                    """, report_id, run_id, json.dumps(report_output.summary_json), report_output.report_markdown)
+                    """, report_id, run_id, report_output.summary_json, report_output.report_markdown)
             except Exception as e:
                 logger.error(f"Error saving evaluation report to DB: {e}")
 

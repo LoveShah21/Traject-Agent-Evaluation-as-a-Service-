@@ -69,6 +69,52 @@ def _args_match(expected_args: Optional[Dict[str, Any]], actual_args: Optional[D
     return True
 
 
+# Evidence types that make a case fail outright, regardless of partial credit.
+_FAILING_EVIDENCE_TYPES = {
+    EvidenceType.MISSING_EVENT,
+    EvidenceType.WRONG_TOOL,
+    EvidenceType.WRONG_ORDER,
+    EvidenceType.CONSTRAINT_VIOLATION,
+}
+
+
+def _unmatched_step_evidence(
+    exp_idx: int,
+    exp_step: Dict[str, Any],
+    exp_tool: Optional[str],
+    scanned: List[CanonicalEvent],
+    semantic: bool = False,
+) -> StructuredEvidence:
+    """Classifies an expected step the agent never satisfied.
+
+    If the agent did call tools while the matcher was looking for `exp_tool`,
+    those calls are what it did *instead* — that is a `wrong_tool` mismatch and
+    `actual_value` carries the tools actually observed. Only when the agent
+    produced no tool calls at all is this genuinely a `missing_event`.
+    """
+    observed_tools = [e.tool_name for e in scanned if e.tool_name]
+    if observed_tools:
+        qualifier = "semantically equivalent tool for " if semantic else ""
+        return StructuredEvidence(
+            evidence_type=EvidenceType.WRONG_TOOL,
+            span_id=scanned[0].span_id,
+            field_path=f"trajectory[{exp_idx}].tool",
+            expected_value={"tool": exp_tool},
+            actual_value={"tool": observed_tools[0], "observed_tools": observed_tools},
+            message=(
+                f"Step {exp_idx + 1}: expected {qualifier}'{exp_tool}', "
+                f"observed {observed_tools} instead"
+            ),
+        )
+    return StructuredEvidence(
+        evidence_type=EvidenceType.MISSING_EVENT,
+        field_path=f"trajectory.expected[{exp_idx}]",
+        expected_value=exp_step,
+        actual_value={"observed_tools": []},
+        message=f"Missing required tool step '{exp_tool}': no tool calls observed",
+    )
+
+
 class TrajectoryMatcher:
     def __init__(self, mode: MatchMode = MatchMode.PARTIAL, semantic_aliases: Optional[Dict[str, List[str]]] = None):
         self.mode = mode
@@ -197,6 +243,7 @@ class TrajectoryMatcher:
             exp_tool = exp_step.get("tool") or exp_step.get("tool_name")
             exp_args = exp_step.get("args") or exp_step.get("arguments")
             found = False
+            scan_start = obs_idx
 
             while obs_idx < len(observed):
                 obs_event = observed[obs_idx]
@@ -221,12 +268,8 @@ class TrajectoryMatcher:
                         break
 
             if not found:
-                evidence.append(StructuredEvidence(
-                    evidence_type=EvidenceType.MISSING_EVENT,
-                    field_path=f"trajectory.expected[{exp_idx}]",
-                    expected_value=exp_step,
-                    actual_value=None,
-                    message=f"Missing required tool step '{exp_tool}' in trajectory"
+                evidence.append(_unmatched_step_evidence(
+                    exp_idx, exp_step, exp_tool, observed[scan_start:obs_idx]
                 ))
 
         exp_count = max(len(expected), 1)
@@ -234,7 +277,9 @@ class TrajectoryMatcher:
         if len(expected) == 0:
             score = 1.0
 
-        status = ResultStatus.PASSED if not any(e.evidence_type == EvidenceType.MISSING_EVENT for e in evidence) else ResultStatus.FAILED
+        status = ResultStatus.FAILED if any(
+            e.evidence_type in _FAILING_EVIDENCE_TYPES for e in evidence
+        ) else ResultStatus.PASSED
 
         return TrajectoryMatchResult(
             score=round(score, 4),
@@ -261,6 +306,7 @@ class TrajectoryMatcher:
             exp_tool = exp_step.get("tool") or exp_step.get("tool_name")
             exp_args = exp_step.get("args") or exp_step.get("arguments")
             found = False
+            scan_start = obs_idx
 
             while obs_idx < len(observed):
                 obs_event = observed[obs_idx]
@@ -285,12 +331,8 @@ class TrajectoryMatcher:
                         break
 
             if not found:
-                evidence.append(StructuredEvidence(
-                    evidence_type=EvidenceType.MISSING_EVENT,
-                    field_path=f"trajectory.expected[{exp_idx}]",
-                    expected_value=exp_step,
-                    actual_value=None,
-                    message=f"Missing semantically equivalent tool for '{exp_tool}'"
+                evidence.append(_unmatched_step_evidence(
+                    exp_idx, exp_step, exp_tool, observed[scan_start:obs_idx], semantic=True
                 ))
 
         exp_count = max(len(expected), 1)
@@ -298,7 +340,9 @@ class TrajectoryMatcher:
         if len(expected) == 0:
             score = 1.0
 
-        status = ResultStatus.PASSED if not any(e.evidence_type == EvidenceType.MISSING_EVENT for e in evidence) else ResultStatus.FAILED
+        status = ResultStatus.FAILED if any(
+            e.evidence_type in _FAILING_EVIDENCE_TYPES for e in evidence
+        ) else ResultStatus.PASSED
 
         return TrajectoryMatchResult(
             score=round(score, 4),

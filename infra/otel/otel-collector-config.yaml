@@ -15,15 +15,27 @@ processors:
     limit_percentage: 75
     spike_limit_percentage: 20
 
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
 exporters:
   otlphttp/traject:
-    endpoint: http://api:8000/api/v1/traces/otlp
+    # `traces_endpoint` is the full URL of the traces receiver. Using `endpoint`
+    # instead makes the exporter append "/v1/traces", which 404s against the
+    # Traject ingestion route.
+    traces_endpoint: http://api:8000/api/v1/traces/otlp
+    # The API's ingestion route parses OTLP/JSON (`await request.json()`), so the
+    # default protobuf encoding and gzip compression must both be disabled.
+    encoding: json
+    compression: none
     tls:
       insecure: true
   debug:
-    verbosity: detailed
+    verbosity: basic
 
 service:
+  extensions: [health_check]
   pipelines:
     traces:
       receivers: [otlp]

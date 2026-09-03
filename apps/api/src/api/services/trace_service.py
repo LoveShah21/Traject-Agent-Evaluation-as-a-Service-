@@ -57,6 +57,117 @@ class TraceService:
             "ingested_at": datetime.now(timezone.utc).isoformat()
         }
 
+    @staticmethod
+    def _span_tag(span: Dict[str, Any], key: str) -> Optional[str]:
+        """Reads a traject.* tag from a span's attributes or resource attributes."""
+        for source in ("attributes", "resource_attributes"):
+            attrs = span.get(source) or {}
+            if isinstance(attrs, str):
+                try:
+                    attrs = json.loads(attrs)
+                except Exception:
+                    attrs = {}
+            value = attrs.get(key)
+            if value:
+                return str(value)
+        return None
+
+    @classmethod
+    def _resolve_tag_uuid(
+        cls,
+        spans: List[Dict[str, Any]],
+        key: str,
+        default: UUID
+    ) -> UUID:
+        """Finds a UUID-valued tag across every span of a trace, not just the first.
+
+        Which span lands first depends on collector batching, and only some
+        spans carry every tag, so scanning the whole trace is what makes the
+        result stable.
+        """
+        for span in spans:
+            raw = cls._span_tag(span, key)
+            if not raw:
+                continue
+            try:
+                return UUID(raw)
+            except Exception:
+                continue
+        return default
+
+    def _all_spans_for_trace(
+        self,
+        trace_id: str,
+        batch_spans: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Returns every span stored for a trace, falling back to the current batch."""
+        if db_manager.ch_client:
+            try:
+                res = db_manager.ch_client.query(
+                    "SELECT * FROM spans WHERE trace_id = %(tid)s ORDER BY start_time ASC",
+                    parameters={"tid": trace_id},
+                )
+                rows = self._dedupe_spans(res.named_results())
+                if rows:
+                    return rows
+            except Exception as e:
+                logger.warning(f"Could not re-read spans for trace {trace_id}: {e}")
+
+        stored = _MEM_SPANS.get(trace_id)
+        return self._dedupe_spans(stored) if stored else batch_spans
+
+    @staticmethod
+    def _dedupe_spans(spans: Any) -> List[Dict[str, Any]]:
+        """Collapses re-delivered spans by span_id, keeping first-seen order."""
+        seen = set()
+        unique: List[Dict[str, Any]] = []
+        for span in spans:
+            span_id = str(span.get("span_id", ""))
+            if span_id and span_id in seen:
+                continue
+            if span_id:
+                seen.add(span_id)
+            unique.append(span)
+        return unique
+
+    async def _resolve_session_id(
+        self,
+        trace_id: str,
+        spans: List[Dict[str, Any]]
+    ) -> UUID:
+        """Resolves the stable session id for a trace.
+
+        Preference order: the `traject.session_id` tag the agent emitted, then
+        any session row already recorded for this trace, then a new id. Without
+        this a trace split across collector batches produces one session row per
+        batch.
+        """
+        for span in spans:
+            raw = self._span_tag(span, "traject.session_id")
+            if raw:
+                try:
+                    return UUID(raw)
+                except Exception:
+                    continue
+
+        if db_manager.pg_pool:
+            try:
+                async with db_manager.pg_pool.acquire() as conn:
+                    existing = await conn.fetchval(
+                        "SELECT id FROM tracing.sessions WHERE trace_id = $1 ORDER BY created_at ASC LIMIT 1;",
+                        trace_id,
+                    )
+                    if existing:
+                        return existing
+            except Exception as e:
+                logger.warning(f"Could not look up existing session for trace {trace_id}: {e}")
+
+        for existing_id, sess in _MEM_SESSIONS.items():
+            if sess.get("trace_id") == trace_id:
+                return UUID(existing_id)
+
+        return uuid4()
+
     async def process_and_store_spans(self, flat_spans: List[Dict[str, Any]]) -> None:
         """Stores spans in ClickHouse and updates PostgreSQL traces and sessions."""
         if not flat_spans:
@@ -113,32 +224,21 @@ class TraceService:
             _MEM_SPANS.setdefault(tid, []).append(span)
 
         # 2. Process each trace in PostgreSQL
-        for trace_id, trace_spans in spans_by_trace.items():
+        for trace_id, batch_spans in spans_by_trace.items():
+            # A collector batches spans, so one trace can arrive across several
+            # requests. Rebuild the trace from every span stored so far rather
+            # than from just this batch, otherwise span_count, trajectory_hash
+            # and completeness all describe a fragment.
+            trace_spans = self._all_spans_for_trace(trace_id, batch_spans)
             trajectory = reconstruct_trajectory(trace_spans)
-            
-            # Extract metadata tags from root span or attributes
-            first_span = trace_spans[0]
-            attrs = first_span.get("attributes", {})
-            res_attrs = first_span.get("resource_attributes", {})
 
-            proj_id_raw = attrs.get("traject.project_id") or res_attrs.get("traject.project_id")
-            agent_ver_raw = attrs.get("traject.agent_version_id") or res_attrs.get("traject.agent_version_id")
-            session_id_raw = attrs.get("traject.session_id")
-
-            try:
-                project_id = UUID(str(proj_id_raw)) if proj_id_raw else project_service.DEFAULT_PROJECT_ID
-            except Exception:
-                project_id = project_service.DEFAULT_PROJECT_ID
-
-            try:
-                agent_version_id = UUID(str(agent_ver_raw)) if agent_ver_raw else project_service.DEFAULT_AGENT_VERSION_ID
-            except Exception:
-                agent_version_id = project_service.DEFAULT_AGENT_VERSION_ID
-
-            try:
-                session_id = UUID(str(session_id_raw)) if session_id_raw else uuid4()
-            except Exception:
-                session_id = uuid4()
+            project_id = self._resolve_tag_uuid(
+                trace_spans, "traject.project_id", project_service.DEFAULT_PROJECT_ID
+            )
+            agent_version_id = self._resolve_tag_uuid(
+                trace_spans, "traject.agent_version_id", project_service.DEFAULT_AGENT_VERSION_ID
+            )
+            session_id = await self._resolve_session_id(trace_id, trace_spans)
 
             start_time = trajectory.start_time or datetime.now(timezone.utc)
             end_time = trajectory.end_time or start_time

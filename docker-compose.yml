@@ -60,17 +60,21 @@ services:
       retries: 5
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    build:
+      context: infra/otel
+      dockerfile: Dockerfile
     container_name: traject-otel-collector
     restart: unless-stopped
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     ports:
       - "4317:4317" # OTLP gRPC receiver
       - "4318:4318" # OTLP HTTP receiver
+      - "13133:13133" # health_check extension
     volumes:
       - ./infra/otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
   api:
     build:
@@ -147,6 +151,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,socket; [socket.create_connection((h,p),3).close() for h,p in ((os.environ['POSTGRES_HOST'],5432),(os.environ['CLICKHOUSE_HOST'],8123),(os.environ['REDIS_HOST'],6379))]"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
 
   web:
     build:

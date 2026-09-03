@@ -135,8 +135,8 @@ class EvaluationService:
                             id, evaluator_id, version, code_ref, config, prompt_template, rubric, model_provider, model_name
                         ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9)
                         RETURNING *;
-                    """, ver_id, evaluator_id, version, code_ref, json.dumps(cfg), prompt_template,
-                    json.dumps(rubric) if rubric else None, model_provider, model_name)
+                    """, ver_id, evaluator_id, version, code_ref, cfg, prompt_template,
+                    rubric, model_provider, model_name)
                     return dict(row)
             except Exception as e:
                 logger.error(f"Error creating evaluator version: {e}")
@@ -214,6 +214,50 @@ class EvaluationService:
 
         return completed_run
 
+    async def _resolve_session_trajectories(
+        self,
+        sessions: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Attaches the reconstructed trajectory to each candidate session.
+
+        `trace_service.list_sessions()` returns `tracing.sessions` metadata rows
+        only. The observed tool/LLM sequence has to be rebuilt from the span
+        store, which `trace_service.get_session()` already does — this reuses
+        that path rather than duplicating reconstruction logic.
+        """
+        resolved: List[Dict[str, Any]] = []
+        for s in sessions:
+            session_id = str(s.get("id"))
+            trajectory: Optional[SessionTrajectory] = None
+
+            detail = await trace_service.get_session(session_id)
+            if detail and detail.get("trajectory"):
+                try:
+                    trajectory = SessionTrajectory(**detail["trajectory"])
+                except Exception as e:
+                    logger.error(f"Could not parse trajectory for session {session_id}: {e}")
+
+            if trajectory is None:
+                logger.warning(
+                    f"Session {session_id} has no reconstructable trajectory; skipping it "
+                    f"as an evaluation target"
+                )
+                continue
+
+            case_ids = set()
+            for event in trajectory.events:
+                tag = (event.metadata or {}).get("traject.case_id")
+                if tag:
+                    case_ids.add(str(tag))
+
+            resolved.append({
+                "id": session_id,
+                "session": s,
+                "trajectory": trajectory,
+                "case_ids": case_ids,
+            })
+        return resolved
+
     async def execute_evaluation_run(
         self,
         run_id: UUID,
@@ -226,17 +270,20 @@ class EvaluationService:
         cases = await dataset_service.get_version_cases(str(dataset_version_id))
         sessions = await trace_service.list_sessions(agent_version_id=agent_version_id)
 
-        # Map session by case_key or use first available session
+        # Resolve the real reconstructed trajectory for every candidate session.
+        # `tracing.sessions` rows carry metadata only; the observed tool/LLM
+        # sequence lives in the span store and is rebuilt by
+        # trace_service.get_session(), which is the single reconstruction path.
+        resolved_sessions = await self._resolve_session_trajectories(sessions)
+
+        # Map dataset case_key -> resolved session using the traject.case_id tag
+        # emitted by the agent on its spans.
         session_map: Dict[str, Dict[str, Any]] = {}
-        for s in sessions:
-            traj_data = s.get("trajectory", {})
-            events = traj_data.get("events", [])
-            for ev in events:
-                meta = ev.get("metadata", {}) or {}
-                attrs = ev.get("attributes", {}) or {}
-                case_id_tag = meta.get("traject.case_id") or attrs.get("traject.case_id")
-                if case_id_tag:
-                    session_map[str(case_id_tag)] = s
+        for resolved in resolved_sessions:
+            for case_id_tag in resolved["case_ids"]:
+                session_map.setdefault(case_id_tag, resolved)
+
+        default_session = resolved_sessions[0] if resolved_sessions else None
 
         evaluator_scores_weighted: List[tuple] = []  # (score, weight)
         all_results: List[Dict[str, Any]] = []
@@ -254,21 +301,27 @@ class EvaluationService:
             case_scores = []
             for case in cases:
                 case_key = case.get("case_key", "default")
-                matched_session = session_map.get(case_key) or (sessions[0] if sessions else None)
-                
-                session_id = matched_session.get("id") if matched_session else str(uuid4())
-                
-                # Reconstruct SessionTrajectory from session data or create baseline trajectory
-                if matched_session and "trajectory" in matched_session:
-                    trajectory = SessionTrajectory(**matched_session["trajectory"])
-                else:
+                matched_session = session_map.get(case_key) or default_session
+
+                if matched_session is None:
+                    # No observed session exists for this agent version at all.
+                    # Evaluate against an empty trajectory rather than inventing
+                    # one, so the resulting evidence reflects reality.
+                    logger.warning(
+                        f"No session found for agent_version {agent_version_id} "
+                        f"while evaluating case '{case_key}'; evaluating empty trajectory"
+                    )
+                    session_id = str(uuid4())
                     trajectory = SessionTrajectory(
-                        trace_id=f"trace-{case_key}",
-                        is_complete=True,
+                        trace_id="",
+                        is_complete=False,
                         events=[],
-                        trajectory_hash=case.get("case_key", "hash"),
+                        trajectory_hash="",
                         total_spans=0
                     )
+                else:
+                    session_id = matched_session["id"]
+                    trajectory = matched_session["trajectory"]
 
                 ref_payload = {
                     "input": case.get("input"),
@@ -297,7 +350,12 @@ class EvaluationService:
                 all_results.append(res_record)
                 _MEM_RESULTS.setdefault(str(run_id), []).append(res_record)
 
-                if db_manager.pg_pool:
+                if db_manager.pg_pool and matched_session is None:
+                    logger.warning(
+                        f"Skipping DB persistence of result for case '{case_key}': "
+                        f"no tracing.sessions row exists to reference"
+                    )
+                elif db_manager.pg_pool:
                     try:
                         async with db_manager.pg_pool.acquire() as conn:
                             await conn.execute("""
@@ -308,7 +366,7 @@ class EvaluationService:
                             """, result_id, run_id, UUID(str(session_id)), UUID(str(eval_ver_id)),
                             UUID(str(case.get("id"))) if case.get("id") else None,
                             eval_result.score, eval_result.status.value, eval_result.duration_ms,
-                            json.dumps(eval_result.metadata))
+                            eval_result.metadata)
 
                             for ev_item in eval_result.evidence:
                                 await conn.execute("""
@@ -317,8 +375,8 @@ class EvaluationService:
                                         expected_value, actual_value, message
                                     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8);
                                 """, uuid4(), result_id, ev_item.evidence_type.value, ev_item.span_id,
-                                ev_item.field_path, json.dumps(ev_item.expected_value) if ev_item.expected_value is not None else None,
-                                json.dumps(ev_item.actual_value) if ev_item.actual_value is not None else None, ev_item.message)
+                                ev_item.field_path, ev_item.expected_value,
+                                ev_item.actual_value, ev_item.message)
                     except Exception as e:
                         logger.error(f"Error persisting evaluation result: {e}")
 
@@ -364,7 +422,10 @@ class EvaluationService:
         except Exception as e:
             logger.warning(f"Regression analysis error for run {run_id}: {e}")
 
-        return run_record
+        # Regression analysis can set is_regression on the run, so return the
+        # persisted row rather than the pre-analysis snapshot.
+        refreshed = await self.get_run(str(run_id))
+        return refreshed or run_record
 
     async def list_runs(self, project_id: Optional[UUID] = None, agent_version_id: Optional[UUID] = None) -> List[Dict[str, Any]]:
         if db_manager.pg_pool:

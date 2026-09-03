@@ -117,9 +117,9 @@ class DatasetService:
 
                         for case in cases:
                             case_id = uuid4()
-                            exp_traj = json.dumps(case.get("expected_trajectory")) if case.get("expected_trajectory") is not None else None
-                            constraints = json.dumps(case.get("constraints", {}))
-                            meta = json.dumps(case.get("metadata", {}))
+                            exp_traj = case.get("expected_trajectory")
+                            constraints = case.get("constraints") or {}
+                            meta = case.get("metadata") or {}
 
                             await conn.execute("""
                                 INSERT INTO datasets.dataset_cases (

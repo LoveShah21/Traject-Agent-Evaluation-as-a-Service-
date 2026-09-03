@@ -5,8 +5,25 @@ import asyncpg
 import clickhouse_connect
 import redis.asyncio as redis
 from api.config import settings
+from traject_schemas.serialization import json_dumps, json_loads
 
 logger = logging.getLogger(__name__)
+
+
+async def register_json_codecs(conn: asyncpg.Connection) -> None:
+    """Makes `json`/`jsonb` columns round-trip as native Python objects.
+
+    Without this asyncpg hands back the raw JSON text, so every consumer of a
+    JSONB column (expected_trajectory, constraints, evaluator config, evidence
+    values, metadata) receives a string instead of a dict/list.
+    """
+    for type_name in ("jsonb", "json"):
+        await conn.set_type_codec(
+            type_name,
+            encoder=json_dumps,
+            decoder=json_loads,
+            schema="pg_catalog",
+        )
 
 
 class DatabaseManager:
@@ -25,6 +42,7 @@ class DatabaseManager:
                 port=settings.POSTGRES_PORT,
                 min_size=2,
                 max_size=10,
+                init=register_json_codecs,
             )
             logger.info("PostgreSQL connection pool established")
         except Exception as e:

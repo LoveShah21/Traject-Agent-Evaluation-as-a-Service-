@@ -4,8 +4,20 @@ import asyncpg
 import clickhouse_connect
 import redis.asyncio as redis
 from worker.config import worker_settings
+from traject_schemas.serialization import json_dumps, json_loads
 
 logger = logging.getLogger(__name__)
+
+
+async def register_json_codecs(conn: asyncpg.Connection) -> None:
+    """Makes `json`/`jsonb` columns round-trip as native Python objects."""
+    for type_name in ("jsonb", "json"):
+        await conn.set_type_codec(
+            type_name,
+            encoder=json_dumps,
+            decoder=json_loads,
+            schema="pg_catalog",
+        )
 
 
 class WorkerDatabaseManager:
@@ -26,6 +38,7 @@ class WorkerDatabaseManager:
                 port=worker_settings.POSTGRES_PORT,
                 min_size=1,
                 max_size=5,
+                init=register_json_codecs,
             )
             logger.info("Worker: PostgreSQL connection pool established")
         except Exception as e:
