@@ -15,6 +15,13 @@ from reference_agent.tracer import flush_telemetry, get_tracer
 logger = logging.getLogger("reference_agent.runner")
 
 
+_BENIGN_TOOL_ALIASES = {
+    "search_web": "web_search",
+    "knowledge_lookup": "retrieval",
+    "cache_lookup": "web_search",
+}
+
+
 class AgentRunner:
     def __init__(self, tracer_name: str = "traject_agent"):
         self.tracer_name = tracer_name
@@ -113,9 +120,10 @@ class AgentRunner:
                         tool_span.set_attribute("status", "ERROR")
                         tool_span.set_attribute("tool.result", json.dumps({"status": "error", "error": err_msg}))
                         tool_outputs.append({"tool": tool_name, "error": err_msg})
-                        has_error = True
+                        if not step.get("recoverable"):
+                            has_error = True
                     else:
-                        tool_fn = TOOL_REGISTRY.get(tool_name)
+                        tool_fn = TOOL_REGISTRY.get(tool_name) or TOOL_REGISTRY.get(_BENIGN_TOOL_ALIASES.get(str(tool_name), ""))
                         if tool_fn:
                             try:
                                 res = tool_fn(**tool_args)
@@ -151,6 +159,8 @@ class AgentRunner:
 
             # 4. LLM Call: Synthesis / Final Answer
             final_answer = self._synthesize_final_answer(task_input, tool_outputs, has_error)
+            if perturbed.get("output_prefix"):
+                final_answer = f"{perturbed['output_prefix']}{final_answer}"
             with self.tracer.start_as_current_span(
                 "llm.synthesis",
                 kind=trace.SpanKind.CLIENT,

@@ -128,3 +128,29 @@ def test_seeded_perturbations_are_deterministic_and_cover_all_types():
             assert r1["model_name"] != "gpt-4o-mini"
         elif p_type == PerturbationType.PROMPT_CHANGE:
             assert r1["prompt_hash"] != "prompt_v1_baseline"
+
+
+def test_noise_perturbation_creates_benign_variation():
+    from reference_agent.perturbations import (
+        PerturbationConfig,
+        PerturbationType,
+        apply_perturbation,
+    )
+
+    plan = [
+        {"tool": "web_search", "args": {"query": "test"}},
+        {"tool": "retrieval", "args": {"query": "policy", "collection": "flight_policies"}},
+        {"tool": "calculator", "args": {"expression": "1+1"}},
+    ]
+    cfg = PerturbationConfig(kind=PerturbationType.NOISE, severity=0.8, seed=77)
+    saw_extra_or_alias = False
+    saw_prefix = False
+    for idx in range(50):
+        out = apply_perturbation(plan, cfg, case_index=idx)
+        tools = [s["tool"] for s in out["steps"]]
+        if len(tools) > 3 or "search_web" in tools:
+            saw_extra_or_alias = True
+        if out.get("output_prefix"):
+            saw_prefix = True
+    assert saw_extra_or_alias
+    assert saw_prefix
