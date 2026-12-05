@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="280" viewBox="0 0 840 280">
+<rect width="100%" height="100%" fill="#0f172a" rx="10"/>
+<text x="20" y="20" fill="#f8fafc" font-family="monospace" font-size="13" font-weight="bold">Traject Benchmark: Composite Score Across Baseline, Null, and Perturbed Runs</text>
+<line x1="56" y1="212.0" x2="810" y2="212.0" stroke="#1e293b" stroke-width="1"/>
+<text x="48" y="216.0" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10">0.00</text>
+<line x1="56" y1="167.0" x2="810" y2="167.0" stroke="#1e293b" stroke-width="1"/>
+<text x="48" y="171.0" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10">0.25</text>
+<line x1="56" y1="122.0" x2="810" y2="122.0" stroke="#1e293b" stroke-width="1"/>
+<text x="48" y="126.0" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10">0.50</text>
+<line x1="56" y1="77.0" x2="810" y2="77.0" stroke="#1e293b" stroke-width="1"/>
+<text x="48" y="81.0" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10">0.75</text>
+<line x1="56" y1="32.0" x2="810" y2="32.0" stroke="#1e293b" stroke-width="1"/>
+<text x="48" y="36.0" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10">1.00</text>
+<line x1="56" y1="32.0" x2="810" y2="32.0" stroke="#6366f1" stroke-width="1.5"/>
+<line x1="56" y1="32.0" x2="810" y2="32.0" stroke="#f43f5e" stroke-dasharray="5,4" stroke-width="1.5"/>
+<polyline fill="none" stroke="#818cf8" stroke-width="2.2" points="56.0,32.0 124.5,32.0 193.1,32.0 261.6,32.0 330.2,75.2 398.7,134.6 467.3,48.2 535.8,83.3 604.4,42.8 672.9,51.2 741.5,40.4 810.0,52.4"/>
+<circle cx="56.0" cy="32.0" r="5" fill="#10b981" stroke="#ffffff" stroke-width="1.5"/>
+<text x="56.0" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Base</text>
+<text x="56.0" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">1.00</text>
+<circle cx="124.5" cy="32.0" r="5" fill="#10b981" stroke="#ffffff" stroke-width="1.5"/>
+<text x="124.5" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Null-1</text>
+<text x="124.5" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">1.00</text>
+<circle cx="193.1" cy="32.0" r="5" fill="#10b981" stroke="#ffffff" stroke-width="1.5"/>
+<text x="193.1" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Null-2</text>
+<text x="193.1" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">1.00</text>
+<circle cx="261.6" cy="32.0" r="5" fill="#10b981" stroke="#ffffff" stroke-width="1.5"/>
+<text x="261.6" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Null-3</text>
+<text x="261.6" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">1.00</text>
+<circle cx="330.2" cy="75.2" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="330.2" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Prmpt-M</text>
+<text x="330.2" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.76</text>
+<circle cx="398.7" cy="134.6" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="398.7" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Prmpt-S</text>
+<text x="398.7" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.43</text>
+<circle cx="467.3" cy="48.2" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="467.3" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Model-M</text>
+<text x="467.3" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.91</text>
+<circle cx="535.8" cy="83.3" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.8" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Model-S</text>
+<text x="535.8" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.71</text>
+<circle cx="604.4" cy="42.8" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="604.4" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Tool-M</text>
+<text x="604.4" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.94</text>
+<circle cx="672.9" cy="51.2" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="672.9" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Tool-S</text>
+<text x="672.9" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.89</text>
+<circle cx="741.5" cy="40.4" r="5" fill="#10b981" stroke="#ffffff" stroke-width="1.5"/>
+<text x="741.5" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Retr-M</text>
+<text x="741.5" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.95</text>
+<circle cx="810.0" cy="52.4" r="5" fill="#f43f5e" stroke="#ffffff" stroke-width="1.5"/>
+<text x="810.0" y="242" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="9">Retr-S</text>
+<text x="810.0" y="256" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">0.89</text>
+</svg>

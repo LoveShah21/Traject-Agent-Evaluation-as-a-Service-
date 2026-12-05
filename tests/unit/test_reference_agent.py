@@ -104,3 +104,27 @@ def test_all_scenarios_execute_cleanly():
         assert "trace_id" in res
         assert "session_id" in res
         assert "output" in res
+
+
+def test_seeded_perturbations_are_deterministic_and_cover_all_types():
+    from reference_agent.perturbations import (
+        PerturbationConfig,
+        PerturbationType,
+        apply_perturbation,
+    )
+
+    plan = [
+        {"tool": "web_search", "args": {"query": "test"}},
+        {"tool": "retrieval", "args": {"query": "policy", "collection": "flight_policies"}},
+        {"tool": "calculator", "args": {"expression": "1+1"}},
+    ]
+
+    for p_type in PerturbationType:
+        cfg = PerturbationConfig(kind=p_type, severity=1.0, seed=123)
+        r1 = apply_perturbation(plan, cfg, case_index=1)
+        r2 = apply_perturbation(plan, cfg, case_index=1)
+        assert r1 == r2
+        if p_type == PerturbationType.MODEL_SWAP:
+            assert r1["model_name"] != "gpt-4o-mini"
+        elif p_type == PerturbationType.PROMPT_CHANGE:
+            assert r1["prompt_hash"] != "prompt_v1_baseline"

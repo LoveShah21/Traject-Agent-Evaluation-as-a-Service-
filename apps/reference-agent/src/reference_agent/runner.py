@@ -8,6 +8,7 @@ from opentelemetry import trace
 from opentelemetry.trace import StatusCode
 
 from reference_agent.config import agent_config
+from reference_agent.perturbations import PerturbationConfig, apply_perturbation
 from reference_agent.tools import TOOL_REGISTRY
 from reference_agent.tracer import flush_telemetry, get_tracer
 
@@ -29,13 +30,21 @@ class AgentRunner:
         session_id: Optional[str] = None,
         project_id: Optional[str] = None,
         agent_version_id: Optional[str] = None,
-        plan_steps: Optional[List[Dict[str, Any]]] = None
+        plan_steps: Optional[List[Dict[str, Any]]] = None,
+        perturbation: Optional[PerturbationConfig] = None,
+        case_index: int = 0,
     ) -> Dict[str, Any]:
         """Executes an agent task session while emitting detailed, structured OpenTelemetry spans."""
         active_project_id = project_id or agent_config.PROJECT_ID
         active_agent_ver_id = agent_version_id or agent_config.AGENT_VERSION_ID
         active_session_id = session_id or str(uuid.uuid4())
         active_case_id = case_id or f"case_{int(time.time())}"
+
+        base_steps = plan_steps or self._default_plan_for_input(task_input)
+        perturbed = apply_perturbation(base_steps, perturbation, case_index=case_index)
+        steps = perturbed["steps"]
+        active_model = perturbed["model_name"]
+        active_prompt_hash = perturbed["prompt_hash"]
 
         # 1. Root Span: Agent Session
         with self.tracer.start_as_current_span(
@@ -47,6 +56,7 @@ class AgentRunner:
                 "traject.session_id": active_session_id,
                 "traject.case_id": active_case_id,
                 "traject.event_type": "AGENT_DECISION",
+                "traject.prompt_hash": active_prompt_hash,
                 "input.text": task_input,
                 "actor": "agent",
             }
@@ -60,7 +70,7 @@ class AgentRunner:
                 kind=trace.SpanKind.CLIENT,
                 attributes={
                     "gen_ai.system": "openai",
-                    "gen_ai.request.model": agent_config.DEFAULT_MODEL,
+                    "gen_ai.request.model": active_model,
                     "gen_ai.usage.input_tokens": 120,
                     "gen_ai.usage.output_tokens": 45,
                     "traject.event_type": "LLM_CALL",
@@ -71,10 +81,9 @@ class AgentRunner:
                     "traject.agent_version_id": active_agent_ver_id,
                 }
             ):
-                time.sleep(0.01)
+                time.sleep(0.002 + (perturbed["latency_jitter_ms"] / 1000.0))
 
             # 3. Tool Execution Steps
-            steps = plan_steps or self._default_plan_for_input(task_input)
             tool_outputs = []
             has_error = False
 

@@ -1,4 +1,4 @@
-.PHONY: help up down restart logs test test-unit test-integration lint build clean
+.PHONY: help up down restart logs test test-unit test-integration lint build clean benchmark
 
 COMPOSE_PROJECT ?= traject-agent-evaluation-as-a-service-
 COMPOSE_NETWORK ?= $(COMPOSE_PROJECT)_default
@@ -16,6 +16,7 @@ help:
 	@echo "make test-integration - Run the live-stack suite (requires 'make up')"
 	@echo "make lint             - Run ruff linter"
 	@echo "make build            - Build all Docker images"
+	@echo "make benchmark        - Run perturbation benchmark and write docs/BENCHMARK_REPORT.md"
 
 up:
 	docker compose up -d --build
@@ -60,3 +61,6 @@ lint:
 
 build:
 	docker compose build
+
+benchmark:
+	python benchmarks/run_benchmark.py
