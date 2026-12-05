@@ -307,6 +307,26 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                 <div key={c.id} className="p-4 rounded-xl bg-slate-900/50 border border-slate-800 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold text-indigo-300">{c.case_key}</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const currentVerified = Boolean(c.labels?.human_verified);
+                        const updated = await api.updateDatasetCaseLabels(
+                          selectedVersionId,
+                          c.id,
+                          { ...(c.labels || {}), human_verified: !currentVerified },
+                          { ...(c.annotator_metadata || {}), updated_from: "dashboard" },
+                        );
+                        setCases((prev) => prev.map((item) => (item.id === c.id ? updated : item)));
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                        c.labels?.human_verified
+                          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                          : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      {c.labels?.human_verified ? "Human Verified" : "Mark Verified"}
+                    </button>
                   </div>
                   <div className="text-slate-300">
                     <span className="text-slate-500">Input:</span> {c.input}

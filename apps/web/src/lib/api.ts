@@ -1,12 +1,9 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
-const API_KEY = process.env.NEXT_PUBLIC_API_KEY || "traject_dev_engineer_key";
+const rawApiBase = (process.env.NEXT_PUBLIC_API_URL || "/api/v1").replace(/\/+$/, "");
+const API_BASE_URL = rawApiBase.endsWith("/api/v1") ? rawApiBase : `${rawApiBase}/api/v1`;
 
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...extra };
-  if (API_KEY) {
-    headers["Authorization"] = `Bearer ${API_KEY}`;
-  }
-  return headers;
+  // Authentication is attached server-side by /api/v1/[...path]/route.ts so no API key is bundled into client JS.
+  return { ...extra };
 }
 
 export interface ProjectRecord {
@@ -161,6 +158,8 @@ export interface DatasetCaseRecord {
   expected_output?: string;
   expected_trajectory?: Array<{ tool: string; args?: Record<string, unknown> }>;
   constraints: Record<string, unknown>;
+  labels?: Record<string, unknown>;
+  annotator_metadata?: Record<string, unknown>;
 }
 
 export interface EvaluatorVersionRecord {
@@ -435,6 +434,21 @@ export const api = {
     if (!res.ok) throw new Error(`Failed to fetch dataset cases (${res.status})`);
     const data = await res.json();
     return data.cases || [];
+  },
+
+  async updateDatasetCaseLabels(
+    versionId: string,
+    caseId: string,
+    labels: Record<string, unknown>,
+    annotatorMetadata: Record<string, unknown>,
+  ): Promise<DatasetCaseRecord> {
+    const res = await fetch(`${API_BASE_URL}/dataset-versions/${versionId}/cases/${caseId}`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ labels, annotator_metadata: annotatorMetadata }),
+    });
+    if (!res.ok) throw new Error(`Failed to update case labels (${res.status})`);
+    return await res.json();
   },
 
   async getEvaluators(projectId?: string): Promise<EvaluatorRecord[]> {
