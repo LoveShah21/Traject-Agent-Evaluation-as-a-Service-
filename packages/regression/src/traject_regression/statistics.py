@@ -62,6 +62,7 @@ class ComparisonResult(BaseModel):
         None, description="Cohen's d; None when the pooled standard deviation is zero"
     )
     p_value: Optional[float] = None
+    nonparametric_p_value: Optional[float] = None
     mean_delta_ci: Optional[ConfidenceInterval] = None
     candidate_mean_ci: Optional[ConfidenceInterval] = None
     is_statistically_significant: bool = False
@@ -212,6 +213,29 @@ def welch_p_value(
         return None
 
 
+def mann_whitney_p_value(
+    baseline: Sequence[float],
+    candidate: Sequence[float],
+    min_sample_size: int = 2,
+) -> Optional[float]:
+    """Two-sided Mann-Whitney U p-value suited to bounded [0, 1] evaluation scores."""
+    base = np.asarray(list(baseline), dtype=float)
+    cand = np.asarray(list(candidate), dtype=float)
+    if base.size < min_sample_size or cand.size < min_sample_size:
+        return None
+    if float(np.var(base)) <= 1e-12 and float(np.var(cand)) <= 1e-12:
+        return 0.0 if abs(float(np.mean(base)) - float(np.mean(cand))) > 1e-12 else 1.0
+    try:
+        from scipy import stats
+
+        _, p_value = stats.mannwhitneyu(base, cand, alternative="two-sided")
+        if p_value is None or math.isnan(float(p_value)):
+            return None
+        return round(float(p_value), 6)
+    except Exception:
+        return None
+
+
 def compare_runs(
     baseline_scores: Sequence[float],
     candidate_scores: Sequence[float],
@@ -232,10 +256,14 @@ def compare_runs(
     )
 
     p_value = welch_p_value(baseline_scores, candidate_scores)
+    np_p_value = mann_whitney_p_value(baseline_scores, candidate_scores)
     delta_ci = bootstrap_delta_ci(baseline_scores, candidate_scores, confidence=confidence)
     candidate_ci = bootstrap_mean_ci(candidate_scores, confidence=confidence)
 
-    statistically_significant = bool(p_value is not None and p_value < alpha)
+    statistically_significant = bool(
+        (p_value is not None and p_value < alpha)
+        or (np_p_value is not None and np_p_value < alpha)
+    )
     if delta_ci is not None and delta_ci.resamples > 0:
         # An interval strictly below zero is a drop the resampling agrees on.
         statistically_significant = statistically_significant or delta_ci.upper < 0
@@ -250,6 +278,7 @@ def compare_runs(
         pass_rate_delta=round(candidate.pass_rate - baseline.pass_rate, 6),
         effect_size=cohens_d(baseline_scores, candidate_scores),
         p_value=p_value,
+        nonparametric_p_value=np_p_value,
         mean_delta_ci=delta_ci,
         candidate_mean_ci=candidate_ci,
         is_statistically_significant=statistically_significant,

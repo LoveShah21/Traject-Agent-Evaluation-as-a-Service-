@@ -285,3 +285,29 @@ def test_rca_prioritizes_version_metadata_over_raw_evidence_counts():
         agent_version_baseline={"retrieval_corpus_version": "corpus_v1", "model_provider": "openai", "model_name": "gpt-4o-mini"},
     )
     assert rca_retrieval.primary_cause == "RETRIEVAL_DRIFT"
+
+
+def test_detector_zero_variance_min_sample_sustained_and_bounded_stats():
+    from traject_regression import compare_runs, evaluate_spc_rules
+
+    # 1) Zero-variance baseline should not treat a 0.01 wiggle as a regression
+    zv = evaluate_spc_rules(0.99, [1.0, 1.0, 1.0])
+    assert zv.is_out_of_control is False
+    assert zv.fired_rule_names == []
+
+    # 2) Fewer than 3 baseline runs should not trigger SPC rules
+    too_few = evaluate_spc_rules(0.90, [1.0, 1.0], min_sample_size=3)
+    assert too_few.is_out_of_control is False
+
+    # 3) Sustained drop stays flagged even after 3+ bad runs (healthy history + bad runs)
+    healthy = [0.96, 0.95, 0.97, 0.96, 0.95]
+    for bad_score in (0.82, 0.81, 0.80, 0.81):
+        res = evaluate_spc_rules(bad_score, healthy)
+        assert res.is_out_of_control is True
+        assert len(res.fired_rule_names) > 0
+        assert any(r in res.fired_rule_names for r in ("shewhart", "ewma", "cusum", "threshold"))
+
+    # 4) Non-parametric Mann-Whitney U test for bounded [0, 1] scores
+    comp = compare_runs([1.0, 0.95, 1.0, 0.92, 0.98], [0.65, 0.70, 0.60, 0.72, 0.68])
+    assert comp.nonparametric_p_value is not None
+    assert comp.nonparametric_p_value < 0.05

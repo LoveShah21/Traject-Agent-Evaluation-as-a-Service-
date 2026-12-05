@@ -13,6 +13,7 @@ class SPCMetrics(BaseModel):
     sample_size: int
     is_out_of_control: bool
     triggered_rules: List[str] = Field(default_factory=list)
+    fired_rule_names: List[str] = Field(default_factory=list)
     severity: str = "INFO"  # 'CRITICAL', 'WARNING', 'INFO'
 
 
@@ -56,6 +57,7 @@ def evaluate_ewma(
     history_scores: List[float],
     lam: float = 0.2,
     l_factor: float = 2.7,
+    min_practical_drop: float = 0.025,
 ) -> Dict[str, Any]:
     """Exponentially Weighted Moving Average (EWMA) lower control check."""
     if len(history_scores) < 2:
@@ -63,7 +65,7 @@ def evaluate_ewma(
 
     mean = sum(history_scores) / len(history_scores)
     variance = sum((x - mean) ** 2 for x in history_scores) / (len(history_scores) - 1)
-    sigma = math.sqrt(variance) if variance > 0 else 0.02
+    sigma = max(math.sqrt(variance) if variance > 0 else 0.0, min_practical_drop / 2.0)
 
     z = mean
     for x in history_scores + [current_score]:
@@ -75,7 +77,7 @@ def evaluate_ewma(
     return {
         "ewma": round(z, 4),
         "lcl_ewma": round(lcl_ewma, 4),
-        "is_out_of_control": z < lcl_ewma,
+        "is_out_of_control": z < lcl_ewma and (mean - current_score) >= min_practical_drop,
     }
 
 
@@ -84,6 +86,7 @@ def evaluate_cusum(
     history_scores: List[float],
     k_sigma: float = 0.5,
     h_sigma: float = 4.0,
+    min_practical_drop: float = 0.025,
 ) -> Dict[str, Any]:
     """One-sided lower Cumulative Sum (CUSUM) detector for sustained mean shifts."""
     if len(history_scores) < 2:
@@ -91,7 +94,7 @@ def evaluate_cusum(
 
     mean = sum(history_scores) / len(history_scores)
     variance = sum((x - mean) ** 2 for x in history_scores) / (len(history_scores) - 1)
-    sigma = math.sqrt(variance) if variance > 0 else 0.02
+    sigma = max(math.sqrt(variance) if variance > 0 else 0.0, min_practical_drop / 2.0)
 
     k = k_sigma * sigma
     h = h_sigma * sigma
@@ -102,7 +105,7 @@ def evaluate_cusum(
     return {
         "cusum_low": round(s_low, 4),
         "h_limit": round(h, 4),
-        "is_out_of_control": s_low > h,
+        "is_out_of_control": s_low > h and (mean - current_score) >= min_practical_drop,
     }
 
 
@@ -110,69 +113,89 @@ def evaluate_spc_rules(
     current_score: float,
     history_scores: List[float],
     min_sample_size: int = 3,
+    min_practical_drop: float = 0.025,
 ) -> SPCMetrics:
     """Evaluates whether the current score violates Statistical Process Control rules."""
     spc = compute_spc_limits(history_scores)
-    triggered_rules = []
+    triggered_rules: List[str] = []
+    fired_rule_names: List[str] = []
     severity = "INFO"
 
     if len(history_scores) >= min_sample_size:
-        # Rule 1: Point falls below Lower Control Limit (3-sigma drop)
-        if current_score < spc.lcl:
+        drop_from_mean = spc.mean - current_score
+        # Rule 1: Point falls below Lower Control Limit (3-sigma drop) with practical drop guard
+        if current_score < spc.lcl and drop_from_mean >= min_practical_drop:
             triggered_rules.append(f"Point {current_score:.4f} fell below Lower Control Limit (LCL: {spc.lcl:.4f})")
+            fired_rule_names.append("shewhart")
             severity = "CRITICAL"
 
         # Check against 2-sigma warning boundary
         warning_limit = max(0.0, spc.mean - (2.0 * spc.std_dev))
-        if current_score < warning_limit and severity != "CRITICAL":
+        if current_score < warning_limit and drop_from_mean >= min_practical_drop and severity != "CRITICAL":
             triggered_rules.append(f"Point {current_score:.4f} fell below 2-sigma warning limit ({warning_limit:.4f})")
+            if "shewhart" not in fired_rule_names:
+                fired_rule_names.append("shewhart")
             severity = "WARNING"
 
-    # EWMA & CUSUM sequential detectors (catch sustained mild drops)
-    ewma_res = evaluate_ewma(current_score, history_scores)
-    if ewma_res["is_out_of_control"]:
-        triggered_rules.append(
-            f"EWMA control limit breached ({ewma_res['ewma']:.4f} < {ewma_res['lcl_ewma']:.4f})"
-        )
-        if severity == "INFO":
-            severity = "WARNING"
-
-    cusum_res = evaluate_cusum(current_score, history_scores)
-    if cusum_res["is_out_of_control"]:
-        triggered_rules.append(
-            f"CUSUM downward shift detected ({cusum_res['cusum_low']:.4f} > {cusum_res['h_limit']:.4f})"
-        )
-        if severity == "INFO":
-            severity = "WARNING"
-
-    # Rule 2: Consecutive decreasing trend (6 points decreasing)
-    full_series = history_scores + [current_score]
-    if len(full_series) >= 6:
-        last_6 = full_series[-6:]
-        if all(last_6[i] > last_6[i + 1] for i in range(5)):
-            triggered_rules.append("Western Electric Rule: 6 consecutive points steadily decreasing")
+        # EWMA & CUSUM sequential detectors (catch sustained mild drops)
+        ewma_res = evaluate_ewma(current_score, history_scores, min_practical_drop=min_practical_drop)
+        if ewma_res["is_out_of_control"]:
+            triggered_rules.append(
+                f"EWMA control limit breached ({ewma_res['ewma']:.4f} < {ewma_res['lcl_ewma']:.4f})"
+            )
+            fired_rule_names.append("ewma")
             if severity == "INFO":
                 severity = "WARNING"
 
-    # Rule 3: 9 consecutive points on one side of center line (mean shift)
-    if len(full_series) >= 9:
-        last_9 = full_series[-9:]
-        if all(x < spc.center_line for x in last_9):
-            triggered_rules.append("Western Electric Rule: 9 consecutive points below the center line")
+        cusum_res = evaluate_cusum(current_score, history_scores, min_practical_drop=min_practical_drop)
+        if cusum_res["is_out_of_control"]:
+            triggered_rules.append(
+                f"CUSUM downward shift detected ({cusum_res['cusum_low']:.4f} > {cusum_res['h_limit']:.4f})"
+            )
+            fired_rule_names.append("cusum")
             if severity == "INFO":
                 severity = "WARNING"
 
-    # Absolute drop override: drop >= 0.15 is critical, >= 0.05 is warning
-    if history_scores:
+        # Rule 2: Consecutive decreasing trend (6 points decreasing)
+        full_series = history_scores + [current_score]
+        if len(full_series) >= 6:
+            last_6 = full_series[-6:]
+            if all(last_6[i] > last_6[i + 1] for i in range(5)):
+                triggered_rules.append("Western Electric Rule: 6 consecutive points steadily decreasing")
+                fired_rule_names.append("western_electric")
+                if severity == "INFO":
+                    severity = "WARNING"
+
+        # Rule 3: 9 consecutive points on one side of center line (mean shift)
+        if len(full_series) >= 9:
+            last_9 = full_series[-9:]
+            if all(x < spc.center_line for x in last_9):
+                triggered_rules.append("Western Electric Rule: 9 consecutive points below the center line")
+                if "western_electric" not in fired_rule_names:
+                    fired_rule_names.append("western_electric")
+                if severity == "INFO":
+                    severity = "WARNING"
+
+        # Absolute drop override when minimum baseline size is met: drop >= 0.15 is critical, >= 0.05 is warning
         last_baseline = history_scores[-1]
         delta = last_baseline - current_score
         if delta >= 0.15:
             severity = "CRITICAL"
+            fired_rule_names.append("threshold")
         elif delta >= 0.05 and severity == "INFO":
             severity = "WARNING"
+            fired_rule_names.append("threshold")
+    elif history_scores:
+        # Even before min_sample_size is reached, flag an immediate >= 0.50 collapse
+        delta = history_scores[-1] - current_score
+        if delta >= 0.50:
+            triggered_rules.append(f"Severe score collapse of {delta:.4f} detected")
+            fired_rule_names.append("threshold")
+            severity = "CRITICAL"
 
     spc.is_out_of_control = len(triggered_rules) > 0 or severity in ("CRITICAL", "WARNING")
     spc.triggered_rules = triggered_rules
+    spc.fired_rule_names = fired_rule_names
     spc.severity = severity
 
     return spc
