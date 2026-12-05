@@ -140,21 +140,37 @@ def normalize_span_to_event(
     else:
         event_type = EventType.METADATA
 
-    # Extract tool arguments
-    tool_args = span_data.get("tool_arguments") or attributes.get("tool.arguments")
+    # Extract tool arguments (support OTel GenAI tool call attributes too)
+    tool_args = (
+        span_data.get("tool_arguments")
+        or attributes.get("tool.arguments")
+        or attributes.get("gen_ai.tool.call.arguments")
+    )
     if isinstance(tool_args, str):
         try:
             tool_args = json.loads(tool_args)
         except Exception:
             tool_args = {"raw": tool_args}
 
-    # Extract tool result
-    tool_result = span_data.get("tool_result") or attributes.get("tool.result")
+    # Extract tool result or LLM completion text
+    tool_result = (
+        span_data.get("tool_result")
+        or attributes.get("tool.result")
+        or attributes.get("gen_ai.tool.call.result")
+    )
     if isinstance(tool_result, str):
         try:
             tool_result = json.loads(tool_result)
         except Exception:
             pass
+    if tool_result is None and event_type == EventType.LLM_CALL:
+        completion_val = (
+            attributes.get("gen_ai.completion")
+            or attributes.get("output.text")
+            or attributes.get("gen_ai.output.messages")
+        )
+        if completion_val is not None:
+            tool_result = completion_val
 
     tokens_in = span_data.get("input_tokens") or attributes.get("gen_ai.usage.input_tokens") or attributes.get("llm.tokens.prompt")
     if tokens_in is not None:
@@ -248,6 +264,11 @@ def span_to_clickhouse_record(
     events_raw = span_data.get("events", [])
     events_str = json.dumps(events_raw) if isinstance(events_raw, list) else str(events_raw)
 
+    tool_name_str = str(span_data.get("tool_name") or attributes.get("tool.name") or attributes.get("gen_ai.tool.name") or "")
+    tokens_in_val = int(attributes.get("gen_ai.usage.input_tokens") or attributes.get("llm.tokens.prompt") or 0)
+    tokens_out_val = int(attributes.get("gen_ai.usage.output_tokens") or attributes.get("llm.tokens.completion") or 0)
+    total_tokens_val = int(attributes.get("gen_ai.usage.total_tokens") or (tokens_in_val + tokens_out_val))
+
     return SpanRecord(
         timestamp=start_time,
         trace_id=str(span_data.get("trace_id", "")),
@@ -263,12 +284,12 @@ def span_to_clickhouse_record(
         duration_ms=int(duration_ms),
         model_provider=str(attributes.get("gen_ai.system") or attributes.get("llm.provider") or ""),
         model_name=str(attributes.get("gen_ai.request.model") or attributes.get("llm.model") or ""),
-        tool_name=str(span_data.get("tool_name") or attributes.get("tool.name") or ""),
+        tool_name=tool_name_str,
         tool_arguments=tool_args_str,
         tool_result=tool_res_str,
-        input_tokens=int(attributes.get("gen_ai.usage.input_tokens") or attributes.get("llm.tokens.prompt") or 0),
-        output_tokens=int(attributes.get("gen_ai.usage.output_tokens") or attributes.get("llm.tokens.completion") or 0),
-        total_tokens=int(attributes.get("gen_ai.usage.total_tokens") or 0),
+        input_tokens=tokens_in_val,
+        output_tokens=tokens_out_val,
+        total_tokens=total_tokens_val,
         estimated_cost=float(attributes.get("gen_ai.usage.cost") or 0.0),
         status=str(span_data.get("status", "OK")),
         error_type=str(span_data.get("error_type") or attributes.get("error.type") or ""),

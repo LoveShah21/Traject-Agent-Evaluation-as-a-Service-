@@ -73,12 +73,22 @@ class ProjectService:
         except Exception as e:
             logger.warning(f"Error ensuring defaults in DB: {e}")
 
-    async def get_projects(self) -> List[Dict[str, Any]]:
+    async def get_projects(self, workspace_ids: Optional[List[UUID]] = None) -> List[Dict[str, Any]]:
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
-                rows = await conn.fetch("SELECT * FROM core.projects ORDER BY created_at DESC;")
+                if workspace_ids is not None:
+                    rows = await conn.fetch(
+                        "SELECT * FROM core.projects WHERE workspace_id = ANY($1::uuid[]) ORDER BY created_at DESC;",
+                        workspace_ids,
+                    )
+                else:
+                    rows = await conn.fetch("SELECT * FROM core.projects ORDER BY created_at DESC;")
                 return [dict(r) for r in rows]
-        return list(_MEM_PROJECTS.values())
+        projects = list(_MEM_PROJECTS.values())
+        if workspace_ids is not None:
+            ws_set = {str(w) for w in workspace_ids}
+            projects = [p for p in projects if str(p.get("workspace_id")) in ws_set]
+        return projects
 
     async def create_project(self, name: str, slug: str, description: Optional[str] = None, workspace_id: Optional[UUID] = None) -> Dict[str, Any]:
         ws_id = workspace_id or self.DEFAULT_WORKSPACE_ID
@@ -133,17 +143,21 @@ class ProjectService:
         model_provider: Optional[str] = None,
         model_name: Optional[str] = None,
         prompt_hash: Optional[str] = None,
-        config_hash: Optional[str] = None
+        config_hash: Optional[str] = None,
+        tool_schema_hash: Optional[str] = None,
+        retrieval_corpus_version: Optional[str] = None,
     ) -> Dict[str, Any]:
         ver_id = uuid4()
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
                 row = await conn.fetchrow("""
                     INSERT INTO core.agent_versions (
-                        id, agent_id, version, commit_sha, model_provider, model_name, prompt_hash, config_hash
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                        id, agent_id, version, commit_sha, model_provider, model_name,
+                        prompt_hash, config_hash, tool_schema_hash, retrieval_corpus_version
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                     RETURNING *;
-                """, ver_id, agent_id, version, commit_sha, model_provider, model_name, prompt_hash, config_hash)
+                """, ver_id, agent_id, version, commit_sha, model_provider, model_name,
+                prompt_hash, config_hash, tool_schema_hash, retrieval_corpus_version)
                 return dict(row)
 
         res = {
@@ -155,6 +169,8 @@ class ProjectService:
             "model_name": model_name,
             "prompt_hash": prompt_hash,
             "config_hash": config_hash,
+            "tool_schema_hash": tool_schema_hash,
+            "retrieval_corpus_version": retrieval_corpus_version,
         }
         _MEM_AGENT_VERSIONS[str(ver_id)] = res
         return res

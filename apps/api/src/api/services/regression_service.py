@@ -89,9 +89,11 @@ class RegressionService:
             <= str(run.get("completed_at") or run.get("created_at"))
         ]
 
-        # Sort chronologically
+        # Sort chronologically; exclude regressed runs from SPC control limits so
+        # prior regressions do not poison the healthy baseline window.
         past_runs.sort(key=lambda r: str(r.get("completed_at") or r.get("created_at")))
-        history_scores = [float(r["overall_score"]) for r in past_runs]
+        healthy_past_runs = [r for r in past_runs if not r.get("is_regression")]
+        history_scores = [float(r["overall_score"]) for r in healthy_past_runs]
 
         baseline_run = None
         if run.get("baseline_run_id"):
@@ -103,8 +105,14 @@ class RegressionService:
                 and explicit_baseline.get("overall_score") is not None
             ):
                 baseline_run = explicit_baseline
-        if baseline_run is None and past_runs:
-            baseline_run = past_runs[-1]
+        if baseline_run is None:
+            pinned_baselines = [r for r in healthy_past_runs if str(r.get("run_type")) == "BASELINE"]
+            if pinned_baselines:
+                baseline_run = pinned_baselines[-1]
+            elif healthy_past_runs:
+                baseline_run = healthy_past_runs[-1]
+            elif past_runs:
+                baseline_run = past_runs[-1]
         baseline_score = float(baseline_run["overall_score"]) if baseline_run else None
 
         # 2. Compute SPC metrics
@@ -188,6 +196,15 @@ class RegressionService:
             if significance:
                 message += " | " + "; ".join(significance)
 
+            if db_manager.pg_pool:
+                async with db_manager.pg_pool.acquire() as conn:
+                    existing = await conn.fetchrow(
+                        "SELECT * FROM regression.regression_events WHERE evaluation_run_id = $1 LIMIT 1;",
+                        run_id,
+                    )
+                    if existing:
+                        return {k: str(v) if isinstance(v, UUID) else v for k, v in dict(existing).items()}
+
             event_id = uuid4()
             event_record = {
                 "id": str(event_id),
@@ -243,7 +260,6 @@ class RegressionService:
                     """, run_id)
             else:
                 _MEM_REGRESSION_EVENTS[str(event_id)] = event_record
-                run["is_regression"] = True
 
             regression_count.labels(severity=severity).inc()
             logger.warning(
@@ -270,8 +286,7 @@ class RegressionService:
         report_output.summary_json["statistics"] = comparison.model_dump()
 
         # 7. Persist the report artifacts to object storage and record pointers.
-        csv_body = generate_csv_report(results)
-        await self._persist_report(run_id, report_output, csv_body=csv_body)
+        await self._persist_report(run_id, report_output, report_csv=generate_csv_report(results))
 
         return report_output
 
@@ -279,7 +294,7 @@ class RegressionService:
         self,
         run_id: UUID,
         report_output: EvaluationReportOutput,
-        csv_body: Optional[str] = None,
+        report_csv: str = "",
     ) -> List[Dict[str, Any]]:
         """Writes report artifacts to object storage and records pointer rows.
 
@@ -290,9 +305,8 @@ class RegressionService:
         artifacts = [
             ("json", json_dumps(report_output.summary_json)),
             ("md", report_output.report_markdown or ""),
+            ("csv", report_csv or ""),
         ]
-        if csv_body is not None:
-            artifacts.append(("csv", csv_body))
 
         written: List[Dict[str, Any]] = []
         for fmt, body in artifacts:
@@ -335,27 +349,35 @@ class RegressionService:
         self,
         project_id: Optional[UUID] = None,
         severity: Optional[str] = None,
-        acknowledged: Optional[bool] = None
+        acknowledged: Optional[bool] = None,
+        workspace_ids: Optional[List[UUID]] = None,
     ) -> List[Dict[str, Any]]:
         """Lists regression alerts."""
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
-                query = "SELECT * FROM regression.regression_events WHERE 1=1"
-                args = []
+                query = (
+                    "SELECT r.* FROM regression.regression_events r "
+                    "JOIN core.projects p ON p.id = r.project_id WHERE 1=1"
+                )
+                args: List[Any] = []
                 idx = 1
+                if workspace_ids is not None:
+                    query += f" AND p.workspace_id = ANY(${idx}::uuid[])"
+                    args.append(workspace_ids)
+                    idx += 1
                 if project_id:
-                    query += f" AND project_id = ${idx}"
+                    query += f" AND r.project_id = ${idx}"
                     args.append(project_id)
                     idx += 1
                 if severity:
-                    query += f" AND severity = ${idx}"
+                    query += f" AND r.severity = ${idx}"
                     args.append(severity.upper())
                     idx += 1
                 if acknowledged is not None:
-                    query += f" AND acknowledged = ${idx}"
+                    query += f" AND r.acknowledged = ${idx}"
                     args.append(acknowledged)
                     idx += 1
-                query += " ORDER BY created_at DESC;"
+                query += " ORDER BY r.created_at DESC;"
                 rows = await conn.fetch(query, *args)
                 return [dict(r) for r in rows]
 
@@ -512,11 +534,13 @@ class RegressionService:
         agent_version_id: Optional[UUID] = None,
         dataset_version_id: Optional[UUID] = None,
         limit: int = 50,
+        workspace_ids: Optional[List[UUID]] = None,
     ) -> Dict[str, Any]:
         """Returns chronological completed run scores with Shewhart SPC control limits."""
         runs = await evaluation_service.list_runs(
             project_id=project_id,
             agent_version_id=agent_version_id,
+            workspace_ids=workspace_ids,
         )
         completed = [
             r for r in runs
@@ -529,11 +553,14 @@ class RegressionService:
             completed = completed[-limit:]
 
         scores = [float(r["overall_score"]) for r in completed]
-        overall_spc = compute_spc_limits(scores)
+        healthy_scores = [float(r["overall_score"]) for r in completed if not r.get("is_regression")]
+        overall_spc = compute_spc_limits(healthy_scores or scores)
         points: List[Dict[str, Any]] = []
         for idx, r in enumerate(completed):
-            prior_scores = scores[:idx]
-            point_spc = compute_spc_limits(prior_scores) if prior_scores else overall_spc
+            prior_healthy = [
+                float(pr["overall_score"]) for pr in completed[:idx] if not pr.get("is_regression")
+            ]
+            point_spc = compute_spc_limits(prior_healthy) if prior_healthy else overall_spc
             points.append({
                 "run_id": str(r["id"]),
                 "name": r.get("name"),

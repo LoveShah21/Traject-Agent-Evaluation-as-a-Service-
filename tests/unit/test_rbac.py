@@ -114,3 +114,73 @@ def test_read_routers_require_at_least_viewer():
     health = source[source.index("include_router(health_router"):]
     health_line = health[:health.index(chr(10))]
     assert "require_" not in health_line
+
+
+def test_cross_workspace_denial_and_scoping(monkeypatch):
+    from api.config import settings
+
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    ws_a = uuid4()
+    ws_b = uuid4()
+    principal_a = Principal(
+        user_id=uuid4(),
+        email="user_a@traject.local",
+        api_key_id=uuid4(),
+        workspace_id=ws_a,
+        role=ENGINEER,
+        memberships={ws_a: ENGINEER},
+    )
+    assert principal_a.accessible_workspace_ids() == [ws_a]
+    principal_a.require_workspace(ws_a, VIEWER)
+    principal_a.require_workspace(ws_a, ENGINEER)
+    with pytest.raises(HTTPException) as exc:
+        principal_a.require_workspace(ws_b, VIEWER)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_unfiltered_projects_list_is_scoped_to_principal_workspaces(monkeypatch):
+    from api.config import settings
+    from api.core.security import get_principal
+    from api.main import app
+    from api.services.project_service import project_service
+    from httpx import ASGITransport, AsyncClient
+
+    ws_a = uuid4()
+    ws_b = uuid4()
+    proj_a = await project_service.create_project("Proj A", f"proj-a-{uuid4().hex[:6]}", workspace_id=ws_a)
+    proj_b = await project_service.create_project("Proj B", f"proj-b-{uuid4().hex[:6]}", workspace_id=ws_b)
+
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    principal_a = Principal(
+        user_id=uuid4(),
+        email="a@traject.local",
+        api_key_id=uuid4(),
+        workspace_id=ws_a,
+        role=VIEWER,
+        memberships={ws_a: VIEWER},
+    )
+    app.dependency_overrides[get_principal] = lambda: principal_a
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/api/v1/projects")
+            assert res.status_code == 200
+            ids = {p["id"] for p in res.json()["projects"]}
+            assert proj_a["id"] in ids
+            assert proj_b["id"] not in ids
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_email_webhook_kind_is_rejected():
+    from api.main import app
+    from httpx import ASGITransport, AsyncClient
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/v1/webhooks", json={
+            "project_id": str(uuid4()),
+            "kind": "EMAIL",
+            "target_url": "mailto:alerts@example.com",
+        })
+        assert res.status_code == 400

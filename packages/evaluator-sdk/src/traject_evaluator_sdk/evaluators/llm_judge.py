@@ -57,6 +57,7 @@ class LLMJudgeEvaluator(BaseEvaluator):
         self.api_key = self.config.get("api_key") or self._api_key_from_env(self.model_provider)
         self.temperature = float(self.config.get("temperature", 0.0))
         self.request_timeout = float(self.config.get("timeout_seconds", 30.0))
+        self.require_real_judge = bool(self.config.get("require_real_judge", False))
         self.prompt_template = self.config.get(
             "prompt_template",
             "You are an expert agent evaluator. Grade the agent's performance against the following criteria:\n{rubric}\n\nAgent Trajectory:\n{trajectory}\n\nFinal Output:\n{output}"
@@ -199,6 +200,26 @@ class LLMJudgeEvaluator(BaseEvaluator):
             if grading is None:
                 grader = GRADER_HEURISTIC
         if grading is None:
+            if self.require_real_judge:
+                duration_ms = max(0, int((time.time() - start_time) * 1000))
+                return EvaluationResultSchema(
+                    score=None,
+                    status=ResultStatus.ERROR,
+                    duration_ms=duration_ms,
+                    evidence=[
+                        StructuredEvidence(
+                            evidence_type=EvidenceType.LOW_CONFIDENCE,
+                            field_path="llm_judge.provider",
+                            message="Real LLM judge required (require_real_judge=true) but no provider key or valid response was available.",
+                        )
+                    ],
+                    metadata={
+                        "grader": "error",
+                        "judge_model": f"{self.model_provider}/{self.model_name}",
+                        "is_model_graded": False,
+                        "judge_latency_ms": duration_ms,
+                    },
+                )
             grading = self._evaluate_with_rubric(
                 input_text, tool_timeline, final_output, expected_output
             )

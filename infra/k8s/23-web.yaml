@@ -32,6 +32,14 @@ spec:
               value: production
             - name: HOSTNAME
               value: "0.0.0.0"
+            - name: API_INTERNAL_URL
+              value: "http://traject-api:8000"
+            - name: TRAJECT_WEB_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: traject-secrets
+                  key: TRAJECT_INGEST_API_KEY
+                  optional: true
           livenessProbe:
             httpGet:
               path: /

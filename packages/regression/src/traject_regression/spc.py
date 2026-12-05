@@ -1,5 +1,5 @@
 import math
-from typing import List
+from typing import Any, Dict, List
 
 from pydantic import BaseModel, Field
 
@@ -51,22 +51,99 @@ def compute_spc_limits(history_scores: List[float]) -> SPCMetrics:
     )
 
 
-def evaluate_spc_rules(current_score: float, history_scores: List[float]) -> SPCMetrics:
+def evaluate_ewma(
+    current_score: float,
+    history_scores: List[float],
+    lam: float = 0.2,
+    l_factor: float = 2.7,
+) -> Dict[str, Any]:
+    """Exponentially Weighted Moving Average (EWMA) lower control check."""
+    if len(history_scores) < 2:
+        return {"ewma": current_score, "lcl_ewma": 0.0, "is_out_of_control": False}
+
+    mean = sum(history_scores) / len(history_scores)
+    variance = sum((x - mean) ** 2 for x in history_scores) / (len(history_scores) - 1)
+    sigma = math.sqrt(variance) if variance > 0 else 0.02
+
+    z = mean
+    for x in history_scores + [current_score]:
+        z = lam * x + (1.0 - lam) * z
+
+    n = len(history_scores) + 1
+    factor = math.sqrt((lam / (2.0 - lam)) * (1.0 - (1.0 - lam) ** (2 * n)))
+    lcl_ewma = max(0.0, mean - l_factor * sigma * factor)
+    return {
+        "ewma": round(z, 4),
+        "lcl_ewma": round(lcl_ewma, 4),
+        "is_out_of_control": z < lcl_ewma,
+    }
+
+
+def evaluate_cusum(
+    current_score: float,
+    history_scores: List[float],
+    k_sigma: float = 0.5,
+    h_sigma: float = 4.0,
+) -> Dict[str, Any]:
+    """One-sided lower Cumulative Sum (CUSUM) detector for sustained mean shifts."""
+    if len(history_scores) < 2:
+        return {"cusum_low": 0.0, "h_limit": 0.0, "is_out_of_control": False}
+
+    mean = sum(history_scores) / len(history_scores)
+    variance = sum((x - mean) ** 2 for x in history_scores) / (len(history_scores) - 1)
+    sigma = math.sqrt(variance) if variance > 0 else 0.02
+
+    k = k_sigma * sigma
+    h = h_sigma * sigma
+    s_low = 0.0
+    for x in history_scores + [current_score]:
+        s_low = max(0.0, s_low + (mean - k) - x)
+
+    return {
+        "cusum_low": round(s_low, 4),
+        "h_limit": round(h, 4),
+        "is_out_of_control": s_low > h,
+    }
+
+
+def evaluate_spc_rules(
+    current_score: float,
+    history_scores: List[float],
+    min_sample_size: int = 3,
+) -> SPCMetrics:
     """Evaluates whether the current score violates Statistical Process Control rules."""
     spc = compute_spc_limits(history_scores)
     triggered_rules = []
     severity = "INFO"
 
-    # Rule 1: Point falls below Lower Control Limit (3-sigma drop)
-    if current_score < spc.lcl:
-        triggered_rules.append(f"Point {current_score:.4f} fell below Lower Control Limit (LCL: {spc.lcl:.4f})")
-        severity = "CRITICAL"
+    if len(history_scores) >= min_sample_size:
+        # Rule 1: Point falls below Lower Control Limit (3-sigma drop)
+        if current_score < spc.lcl:
+            triggered_rules.append(f"Point {current_score:.4f} fell below Lower Control Limit (LCL: {spc.lcl:.4f})")
+            severity = "CRITICAL"
 
-    # Check against 2-sigma warning boundary
-    warning_limit = max(0.0, spc.mean - (2.0 * spc.std_dev))
-    if current_score < warning_limit and severity != "CRITICAL":
-        triggered_rules.append(f"Point {current_score:.4f} fell below 2-sigma warning limit ({warning_limit:.4f})")
-        severity = "WARNING"
+        # Check against 2-sigma warning boundary
+        warning_limit = max(0.0, spc.mean - (2.0 * spc.std_dev))
+        if current_score < warning_limit and severity != "CRITICAL":
+            triggered_rules.append(f"Point {current_score:.4f} fell below 2-sigma warning limit ({warning_limit:.4f})")
+            severity = "WARNING"
+
+    # EWMA & CUSUM sequential detectors (catch sustained mild drops)
+    ewma_res = evaluate_ewma(current_score, history_scores)
+    if ewma_res["is_out_of_control"]:
+        triggered_rules.append(
+            f"EWMA control limit breached ({ewma_res['ewma']:.4f} < {ewma_res['lcl_ewma']:.4f})"
+        )
+        if severity == "INFO":
+            severity = "WARNING"
+
+    cusum_res = evaluate_cusum(current_score, history_scores)
+    if cusum_res["is_out_of_control"]:
+        triggered_rules.append(
+            f"CUSUM downward shift detected ({cusum_res['cusum_low']:.4f} > {cusum_res['h_limit']:.4f})"
+        )
+        if severity == "INFO":
+            severity = "WARNING"
 
     # Rule 2: Consecutive decreasing trend (6 points decreasing)
     full_series = history_scores + [current_score]

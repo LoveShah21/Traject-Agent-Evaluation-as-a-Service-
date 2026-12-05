@@ -59,16 +59,25 @@ class DatasetService:
         _MEM_DATASETS[str(dataset_id)] = res
         return res
 
-    async def list_datasets(self, project_id: Optional[UUID] = None) -> List[Dict[str, Any]]:
-        """Lists datasets for a project."""
+    async def list_datasets(
+        self,
+        project_id: Optional[UUID] = None,
+        workspace_ids: Optional[List[UUID]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Lists datasets for a project or accessible workspaces."""
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
-                query = "SELECT * FROM datasets.datasets"
+                query = "SELECT d.* FROM datasets.datasets d JOIN core.projects p ON p.id = d.project_id WHERE 1=1"
                 args = []
+                idx = 1
+                if workspace_ids is not None:
+                    query += f" AND p.workspace_id = ANY(${idx}::uuid[])"
+                    args.append(workspace_ids)
+                    idx += 1
                 if project_id:
-                    query += " WHERE project_id = $1"
+                    query += f" AND d.project_id = ${idx}"
                     args.append(project_id)
-                query += " ORDER BY created_at DESC;"
+                query += " ORDER BY d.created_at DESC;"
                 rows = await conn.fetch(query, *args)
                 return [dict(r) for r in rows]
 
@@ -110,14 +119,16 @@ class DatasetService:
                         exp_traj = case.get("expected_trajectory")
                         constraints = case.get("constraints") or {}
                         meta = case.get("metadata") or {}
+                        labels = case.get("labels") or {}
+                        annotator_meta = case.get("annotator_metadata") or {}
 
                         await conn.execute("""
                             INSERT INTO datasets.dataset_cases (
                                 id, dataset_version_id, case_key, input, expected_output,
-                                expected_trajectory, constraints, metadata
-                            ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb);
+                                expected_trajectory, constraints, metadata, labels, annotator_metadata
+                            ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb);
                         """, case_id, version_id, case["case_key"], case["input"],
-                        case.get("expected_output"), exp_traj, constraints, meta)
+                        case.get("expected_output"), exp_traj, constraints, meta, labels, annotator_meta)
 
                     return dict(row)
 
@@ -165,6 +176,31 @@ class DatasetService:
                 return [dict(r) for r in rows]
 
         return _MEM_DATASET_CASES.get(version_id, [])
+
+    async def update_case_labels(
+        self,
+        version_id: str,
+        case_id: str,
+        labels: Dict[str, Any],
+        annotator_metadata: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Updates human ground-truth labels and annotator metadata on a dataset case."""
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    UPDATE datasets.dataset_cases
+                    SET labels = $1::jsonb, annotator_metadata = $2::jsonb
+                    WHERE id = $3 AND dataset_version_id = $4
+                    RETURNING *;
+                """, labels, annotator_metadata, UUID(case_id), UUID(version_id))
+                return dict(row) if row else None
+
+        for case in _MEM_DATASET_CASES.get(version_id, []):
+            if str(case.get("id")) == str(case_id):
+                case["labels"] = labels
+                case["annotator_metadata"] = annotator_metadata
+                return case
+        return None
 
 
 dataset_service = DatasetService()

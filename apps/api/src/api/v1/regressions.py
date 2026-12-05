@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from traject_regression import generate_csv_report
 
-from api.core.security import require_engineer
+from api.core.security import Principal, get_principal, require_engineer, verify_run_access
 from api.services.evaluation_service import evaluation_service
 from api.services.notification_service import notification_service
 from api.services.regression_service import regression_service
@@ -34,13 +34,15 @@ class ComparisonRequest(BaseModel):
 async def list_regressions(
     project_id: Optional[UUID] = Query(None),
     severity: Optional[str] = Query(None),
-    acknowledged: Optional[bool] = Query(None)
+    acknowledged: Optional[bool] = Query(None),
+    principal: Principal = Depends(get_principal),
 ):
     """Lists regression alert events with severity and root-cause breakdown."""
     regressions = await regression_service.list_regressions(
         project_id=project_id,
         severity=severity,
-        acknowledged=acknowledged
+        acknowledged=acknowledged,
+        workspace_ids=principal.accessible_workspace_ids(),
     )
     return {"regressions": regressions, "count": len(regressions)}
 
@@ -61,6 +63,7 @@ async def get_score_history(
     agent_version_id: Optional[UUID] = Query(None),
     dataset_version_id: Optional[UUID] = Query(None),
     limit: int = Query(50, ge=1, le=200),
+    principal: Principal = Depends(get_principal),
 ):
     """Returns chronological run scores with Shewhart SPC control limits for trend charts."""
     return await regression_service.get_score_history(
@@ -68,6 +71,7 @@ async def get_score_history(
         agent_version_id=agent_version_id,
         dataset_version_id=dataset_version_id,
         limit=limit,
+        workspace_ids=principal.accessible_workspace_ids(),
     )
 
 
@@ -76,19 +80,26 @@ async def list_alerts(
     project_id: Optional[UUID] = Query(None),
     severity: Optional[str] = Query(None),
     acknowledged: Optional[bool] = Query(None),
+    principal: Principal = Depends(get_principal),
 ):
     """Lists regression alerts across projects."""
     alerts = await regression_service.list_regressions(
         project_id=project_id,
         severity=severity,
         acknowledged=acknowledged,
+        workspace_ids=principal.accessible_workspace_ids(),
     )
     return {"alerts": alerts, "count": len(alerts)}
 
 
 @router.post("/comparisons")
-async def compare_runs_endpoint(req: ComparisonRequest):
+async def compare_runs_endpoint(
+    req: ComparisonRequest,
+    principal: Principal = Depends(get_principal),
+):
     """Compares two evaluation runs statistically and returns per-case diffs."""
+    await verify_run_access(principal, req.baseline_run_id)
+    await verify_run_access(principal, req.candidate_run_id)
     try:
         return await regression_service.compare_evaluation_runs(
             baseline_run_id=req.baseline_run_id,
@@ -127,9 +138,9 @@ async def get_evaluation_report(
 async def register_webhook(req: WebhookCreateRequest):
     """
     FR-16: Registers an outbound alert webhook for a project.
-    Supported kinds: SLACK (Block Kit payload), GENERIC (JSON), EMAIL (mailto URL).
+    Supported kinds: SLACK (Block Kit payload), GENERIC (JSON).
     """
-    allowed_kinds = {"SLACK", "GENERIC", "EMAIL"}
+    allowed_kinds = {"SLACK", "GENERIC"}
     if req.kind.upper() not in allowed_kinds:
         raise HTTPException(status_code=400, detail=f"kind must be one of {allowed_kinds}")
     allowed_severities = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}

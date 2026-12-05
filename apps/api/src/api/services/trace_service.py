@@ -331,24 +331,32 @@ class TraceService:
         self,
         project_id: Optional[UUID] = None,
         agent_version_id: Optional[UUID] = None,
+        workspace_ids: Optional[List[UUID]] = None,
         limit: int = 50,
         offset: int = 0
     ) -> List[Dict[str, Any]]:
         """Lists traces matching filters."""
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
-                query = "SELECT * FROM tracing.traces WHERE 1=1"
+                query = (
+                    "SELECT t.* FROM tracing.traces t "
+                    "JOIN core.projects p ON p.id = t.project_id WHERE 1=1"
+                )
                 args = []
                 idx = 1
+                if workspace_ids is not None:
+                    query += f" AND p.workspace_id = ANY(${idx}::uuid[])"
+                    args.append(workspace_ids)
+                    idx += 1
                 if project_id:
-                    query += f" AND project_id = ${idx}"
+                    query += f" AND t.project_id = ${idx}"
                     args.append(project_id)
                     idx += 1
                 if agent_version_id:
-                    query += f" AND agent_version_id = ${idx}"
+                    query += f" AND t.agent_version_id = ${idx}"
                     args.append(agent_version_id)
                     idx += 1
-                query += f" ORDER BY created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
+                query += f" ORDER BY t.created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
                 args.extend([limit, offset])
                 rows = await conn.fetch(query, *args)
                 return [dict(r) for r in rows]
@@ -395,24 +403,32 @@ class TraceService:
         self,
         project_id: Optional[UUID] = None,
         agent_version_id: Optional[UUID] = None,
+        workspace_ids: Optional[List[UUID]] = None,
         limit: int = 50,
         offset: int = 0
     ) -> List[Dict[str, Any]]:
         """Lists sessions from PostgreSQL."""
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
-                query = "SELECT * FROM tracing.sessions WHERE 1=1"
+                query = (
+                    "SELECT s.* FROM tracing.sessions s "
+                    "JOIN core.projects p ON p.id = s.project_id WHERE 1=1"
+                )
                 args = []
                 idx = 1
+                if workspace_ids is not None:
+                    query += f" AND p.workspace_id = ANY(${idx}::uuid[])"
+                    args.append(workspace_ids)
+                    idx += 1
                 if project_id:
-                    query += f" AND project_id = ${idx}"
+                    query += f" AND s.project_id = ${idx}"
                     args.append(project_id)
                     idx += 1
                 if agent_version_id:
-                    query += f" AND agent_version_id = ${idx}"
+                    query += f" AND s.agent_version_id = ${idx}"
                     args.append(agent_version_id)
                     idx += 1
-                query += f" ORDER BY created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
+                query += f" ORDER BY s.created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
                 args.extend([limit, offset])
                 rows = await conn.fetch(query, *args)
                 return [dict(r) for r in rows]

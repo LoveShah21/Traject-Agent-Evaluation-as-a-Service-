@@ -13,6 +13,8 @@ from .report import (
 from .spc import (
     SPCMetrics,
     compute_spc_limits,
+    evaluate_cusum,
+    evaluate_ewma,
     evaluate_spc_rules,
 )
 from .statistics import (
@@ -31,6 +33,8 @@ from .statistics import (
 __all__ = [
     "SPCMetrics",
     "compute_spc_limits",
+    "evaluate_cusum",
+    "evaluate_ewma",
     "evaluate_spc_rules",
     "RootCauseAnalysisResult",
     "RootCauseAttribution",

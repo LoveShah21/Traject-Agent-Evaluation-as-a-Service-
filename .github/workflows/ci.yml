@@ -80,8 +80,7 @@ jobs:
       - name: Build
         # Fails the pipeline if the dashboard does not compile.
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:8000
-          NEXT_PUBLIC_API_KEY: ci-build-placeholder
+          NEXT_PUBLIC_API_URL: /api/v1
         run: npm run build
 
   integration-tests:

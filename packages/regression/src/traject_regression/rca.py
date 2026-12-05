@@ -37,29 +37,42 @@ def analyze_root_cause(
     t_shift = 0.0
     r_drift = 0.0
 
-    # 1. Inspect Agent Version Metadata (Prompt & Model Drift)
+    # 1. Primary Signals: Agent Version Metadata (Prompt, Model, Tool Schema, Retrieval Corpus)
     if agent_version_current and agent_version_baseline:
-        # Prompt Hash Check
         p_curr = agent_version_current.get("prompt_hash")
         p_base = agent_version_baseline.get("prompt_hash")
         if p_curr and p_base and p_curr != p_base:
-            p_drift += 0.7
-            findings.append(f"Prompt hash modified between baseline ({p_base[:8]}) and current ({p_curr[:8]})")
+            p_drift += 0.75
+            findings.append(f"Prompt hash modified between baseline ({str(p_base)[:8]}) and current ({str(p_curr)[:8]})")
             suggested_actions.append("Review recent system prompt / template changes in agent version")
 
-        # Model Provider / Name Check
         m_curr = f"{agent_version_current.get('model_provider')}/{agent_version_current.get('model_name')}"
         m_base = f"{agent_version_baseline.get('model_provider')}/{agent_version_baseline.get('model_name')}"
         if m_curr != m_base:
-            m_drift += 0.8
+            m_drift += 0.75
             findings.append(f"Underlying LLM model changed from '{m_base}' to '{m_curr}'")
             suggested_actions.append(f"Verify if model migration to '{m_curr}' altered reasoning capability or tool calling")
 
-    # 2. Inspect Failing Results and Structured Evidence
+        t_curr = agent_version_current.get("tool_schema_hash")
+        t_base = agent_version_baseline.get("tool_schema_hash")
+        if t_curr and t_base and t_curr != t_base:
+            t_shift += 0.75
+            findings.append(f"Tool schema hash modified between baseline ({str(t_base)[:8]}) and current ({str(t_curr)[:8]})")
+            suggested_actions.append("Inspect tool parameter schemas and contract compatibility")
+
+        r_curr = agent_version_current.get("retrieval_corpus_version")
+        r_base = agent_version_baseline.get("retrieval_corpus_version")
+        if r_curr and r_base and r_curr != r_base:
+            r_drift += 0.75
+            findings.append(f"Retrieval corpus version changed from '{r_base}' to '{r_curr}'")
+            suggested_actions.append("Audit vector database indexing and retrieval corpus updates")
+
+    # 2. Secondary Signals: Bounded Evidence-Type Proportions Across Failing Results
     tool_error_count = 0
     missing_tool_count = 0
     wrong_tool_count = 0
     retrieval_mismatch_count = 0
+    rubric_mismatch_count = 0
     total_failures = 0
 
     for res in current_results:
@@ -89,18 +102,22 @@ def analyze_root_cause(
                 etype_str = str(etype).upper()
                 if "WRONG_TOOL" in etype_str:
                     wrong_tool_count += 1
-                    t_shift += 0.4
-                elif "MISSING_EVENT" in etype_str:
+                elif "MISSING_EVENT" in etype_str or "WRONG_ORDER" in etype_str:
                     missing_tool_count += 1
-                    t_shift += 0.3
                 elif "CONSTRAINT_VIOLATION" in etype_str and "retrieval" in str(msg).lower():
                     retrieval_mismatch_count += 1
-                    r_drift += 0.5
-                elif "CONSTRAINT_VIOLATION" in etype_str:
+                elif "CONSTRAINT_VIOLATION" in etype_str or "INVALID_ARGUMENTS" in etype_str or "SCHEMA_VIOLATION" in etype_str:
                     tool_error_count += 1
-                    t_shift += 0.3
-                elif "INVALID_ARGUMENTS" in etype_str:
-                    t_shift += 0.4
+                elif "RUBRIC_MISMATCH" in etype_str or "LOW_CONFIDENCE" in etype_str:
+                    rubric_mismatch_count += 1
+
+    if total_failures > 0:
+        # Secondary evidence contributes at most 0.25 per dimension so it never swamps primary version metadata.
+        denom = float(total_failures)
+        t_shift += min(0.25, 0.25 * (wrong_tool_count + tool_error_count) / denom)
+        p_drift += min(0.25, 0.25 * missing_tool_count / denom)
+        r_drift += min(0.25, 0.25 * retrieval_mismatch_count / denom)
+        m_drift += min(0.25, 0.25 * rubric_mismatch_count / denom)
 
     if wrong_tool_count > 0:
         findings.append(f"{wrong_tool_count} cases failed due to WRONG_TOOL mismatch in trajectory")

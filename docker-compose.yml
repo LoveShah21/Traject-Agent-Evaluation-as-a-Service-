@@ -21,9 +21,10 @@ services:
       - ./infra/postgres/migrations/008_phase9_schema_reconciliation.sql:/docker-entrypoint-initdb.d/08_migration.sql:ro
       - ./infra/postgres/migrations/009_skipped_evaluation_sessions.sql:/docker-entrypoint-initdb.d/09_migration.sql:ro
       - ./infra/postgres/migrations/010_async_eval_idempotency.sql:/docker-entrypoint-initdb.d/10_migration.sql:ro
+      - ./infra/postgres/migrations/011_agent_meta_and_dataset_labels.sql:/docker-entrypoint-initdb.d/11_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U traject -d traject"]
+      test: [ "CMD-SHELL", "pg_isready -U traject -d traject" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -44,7 +45,7 @@ services:
       - ./infra/clickhouse/users.xml:/etc/clickhouse-server/users.d/default-user.xml:ro
       - clickhouse_data:/var/lib/clickhouse/
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping" ]
       interval: 5s
       timeout: 10s
       retries: 15
@@ -59,7 +60,7 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -70,15 +71,15 @@ services:
     restart: unless-stopped
     command: server /data --console-address ":9001"
     ports:
-      - "9002:9000"   # S3 API (9000 is taken by ClickHouse native)
-      - "9001:9001"   # MinIO console
+      - "9002:9000" # S3 API (9000 is taken by ClickHouse native)
+      - "9001:9001" # MinIO console
     environment:
       MINIO_ROOT_USER: traject
       MINIO_ROOT_PASSWORD: traject_secret
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: [ "CMD", "mc", "ready", "local" ]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -90,7 +91,7 @@ services:
       dockerfile: Dockerfile
     container_name: traject-otel-collector
     restart: unless-stopped
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    command: [ "--config=/etc/otelcol-contrib/config.yaml" ]
     environment:
       TRAJECT_INGEST_API_KEY: ${TRAJECT_INGEST_API_KEY:-traject_dev_collector_key}
     ports:
@@ -137,6 +138,8 @@ services:
       OBJECT_STORAGE_SECRET_KEY: traject_secret
       OBJECT_STORAGE_BUCKET: traject-reports
       AUTH_ENABLED: "true"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -147,7 +150,7 @@ services:
       minio:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')" ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -183,6 +186,8 @@ services:
       OBJECT_STORAGE_SECRET_KEY: traject_secret
       OBJECT_STORAGE_BUCKET: traject-reports
       AUTH_ENABLED: "true"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -193,7 +198,7 @@ services:
       minio:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import os,socket; [socket.create_connection((h,p),3).close() for h,p in ((os.environ['POSTGRES_HOST'],5432),(os.environ['CLICKHOUSE_HOST'],8123),(os.environ['REDIS_HOST'],6379))]"]
+      test: [ "CMD", "python", "-c", "import os,socket; [socket.create_connection((h,p),3).close() for h,p in ((os.environ['POSTGRES_HOST'],5432),(os.environ['CLICKHOUSE_HOST'],8123),(os.environ['REDIS_HOST'],6379))]" ]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -204,20 +209,20 @@ services:
       context: apps/web
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-        NEXT_PUBLIC_API_KEY: ${TRAJECT_WEB_API_KEY:-traject_dev_engineer_key}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     container_name: traject-web
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
-      NEXT_PUBLIC_API_KEY: ${TRAJECT_WEB_API_KEY:-traject_dev_engineer_key}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      API_INTERNAL_URL: http://api:8000
+      TRAJECT_WEB_API_KEY: ${TRAJECT_WEB_API_KEY:-traject_dev_engineer_key}
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/',r=>process.exit(r.statusCode<400?0:1)).on('error',()=>process.exit(1))"]
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/',r=>process.exit(r.statusCode<400?0:1)).on('error',()=>process.exit(1))" ]
       interval: 10s
       timeout: 5s
       retries: 10

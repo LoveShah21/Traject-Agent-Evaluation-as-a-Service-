@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from api.core.security import require_engineer
+from api.core.security import Principal, get_principal, require_engineer
 from api.services.project_service import project_service
 
 router = APIRouter()
@@ -29,12 +29,14 @@ class CreateAgentVersionRequest(BaseModel):
     model_name: Optional[str] = "gpt-4o-mini"
     prompt_hash: Optional[str] = None
     config_hash: Optional[str] = None
+    tool_schema_hash: Optional[str] = None
+    retrieval_corpus_version: Optional[str] = None
 
 
 @router.get("/projects")
-async def list_projects():
-    """Lists all projects in the workspace."""
-    projects = await project_service.get_projects()
+async def list_projects(principal: Principal = Depends(get_principal)):
+    """Lists all projects in the caller's accessible workspaces."""
+    projects = await project_service.get_projects(workspace_ids=principal.accessible_workspace_ids())
     return {"projects": projects, "count": len(projects)}
 
 
@@ -85,6 +87,8 @@ async def create_agent_version(agent_id: UUID, req: CreateAgentVersionRequest):
         model_provider=req.model_provider,
         model_name=req.model_name,
         prompt_hash=req.prompt_hash,
-        config_hash=req.config_hash
+        config_hash=req.config_hash,
+        tool_schema_hash=req.tool_schema_hash,
+        retrieval_corpus_version=req.retrieval_corpus_version,
     )
     return agent_ver

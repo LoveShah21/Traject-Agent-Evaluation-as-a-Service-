@@ -253,3 +253,191 @@ async def test_dataset_versioning_and_cases_api():
         cases_data = cases_res.json()
         assert cases_data["count"] == 1
         assert cases_data["cases"][0]["case_key"] == "booking_paris_tokyo"
+
+
+@pytest.mark.asyncio
+async def test_json_schema_latency_and_token_cost_evaluators():
+    from traject_evaluator_sdk.evaluators import (
+        JsonSchemaEvaluator,
+        LatencyEvaluator,
+        TokenCostEvaluator,
+    )
+
+    now = datetime.now(timezone.utc)
+    traj = SessionTrajectory(
+        trace_id="t-new-evals",
+        is_complete=True,
+        events=[
+            CanonicalEvent(
+                event_id="e1",
+                trace_id="t-new-evals",
+                span_id="s1",
+                timestamp=now,
+                event_type=EventType.LLM_CALL,
+                name="llm.final",
+                result='{"status": "ok", "total": 100}',
+                latency_ms=250,
+                tokens_in=100,
+                tokens_out=50,
+                cost=0.002,
+            )
+        ],
+        trajectory_hash="h_new",
+        total_spans=1,
+    )
+
+    js_pass = await JsonSchemaEvaluator({"schema": {"type": "object", "required": ["status", "total"]}}).evaluate(traj)
+    assert js_pass.status == ResultStatus.PASSED
+
+    js_fail = await JsonSchemaEvaluator({"schema": {"type": "object", "required": ["missing_key"]}}).evaluate(traj)
+    assert js_fail.status == ResultStatus.FAILED
+    assert js_fail.evidence[0].evidence_type == EvidenceType.SCHEMA_VIOLATION
+
+    lat_pass = await LatencyEvaluator({"max_latency_ms": 500}).evaluate(traj)
+    assert lat_pass.status == ResultStatus.PASSED
+
+    lat_fail = await LatencyEvaluator({"max_latency_ms": 100}).evaluate(traj)
+    assert lat_fail.status == ResultStatus.FAILED
+
+    tok_pass = await TokenCostEvaluator({"max_tokens": 500, "max_cost": 0.01}).evaluate(traj)
+    assert tok_pass.status == ResultStatus.PASSED
+
+    tok_fail = await TokenCostEvaluator({"max_tokens": 50}).evaluate(traj)
+    assert tok_fail.status == ResultStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_require_real_judge_errors_without_api_key(monkeypatch):
+    from traject_evaluator_sdk.evaluators import LLMJudgeEvaluator
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    judge = LLMJudgeEvaluator({"require_real_judge": True, "model_provider": "openai"})
+    traj = SessionTrajectory(
+        trace_id="t-req-judge",
+        is_complete=True,
+        events=[],
+        trajectory_hash="h_j",
+        total_spans=0,
+    )
+    res = await judge.evaluate(traj)
+    assert res.status == ResultStatus.ERROR
+    assert res.score is None
+
+
+@pytest.mark.asyncio
+async def test_unknown_evaluator_code_ref_is_rejected():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post("/api/v1/evaluation-runs", json={
+            "project_id": str(uuid.uuid4()),
+            "dataset_version_id": str(uuid.uuid4()),
+            "agent_version_id": str(uuid.uuid4()),
+            "evaluators": [{"evaluator_version_id": str(uuid.uuid4()), "code_ref": "nonexistent_eval"}],
+        })
+        assert res.status_code == 400
+
+
+def test_otel_genai_attributes_normalization():
+    from traject_trajectory.normalizer import normalize_span_to_event
+
+    ev = normalize_span_to_event({
+        "trace_id": "t-genai",
+        "span_id": "s-genai",
+        "name": "chat gpt-4o-mini",
+        "attributes": {
+            "gen_ai.system": "openai",
+            "gen_ai.request.model": "gpt-4o-mini",
+            "gen_ai.usage.input_tokens": 120,
+            "gen_ai.usage.output_tokens": 30,
+            "gen_ai.completion": "Final answer text",
+            "gen_ai.tool.name": "search_docs",
+            "gen_ai.tool.call.arguments": '{"query": "refund"}',
+        },
+    })
+    assert ev.model == "gpt-4o-mini"
+    assert ev.tokens_in == 120
+    assert ev.tokens_out == 30
+    assert ev.tool_name == "search_docs"
+    assert ev.arguments == {"query": "refund"}
+
+
+@pytest.mark.asyncio
+async def test_input_match_fallback_and_schedules():
+    from api.services.dataset_service import dataset_service
+    from api.services.evaluation_service import evaluation_service
+    from api.services.trace_service import trace_service
+
+    proj_id = uuid.uuid4()
+    agent_ver_id = uuid.uuid4()
+
+    ds = await dataset_service.create_dataset(proj_id, "prod-traces-ds")
+    dv = await dataset_service.create_dataset_version(
+        dataset_id=uuid.UUID(ds["id"]),
+        version=1,
+        cases=[
+            {
+                "case_key": "case_no_tag",
+                "input": "Reset my billing password",
+                "expected_output": "Password reset link sent",
+                "labels": {"human_verified": True},
+                "annotator_metadata": {"annotator": "qa-lead"},
+            }
+        ],
+    )
+    dv_id = uuid.UUID(dv["id"])
+    cases = await dataset_service.get_version_cases(str(dv_id))
+    assert cases[0]["labels"]["human_verified"] is True
+
+    updated = await dataset_service.update_case_labels(
+        str(dv_id), str(cases[0]["id"]), {"human_verified": False}, {"annotator": "reviewer-2"}
+    )
+    assert updated is not None
+    assert updated["labels"]["human_verified"] is False
+
+    # Ingest two sessions via process_and_store_spans: one matches by normalized input (no traject.case_id), one is unmatched
+    now = datetime.now(timezone.utc)
+    for idx, text in enumerate(("  reset my BILLING password  ", "unrelated production query")):
+        await trace_service.process_and_store_spans([{
+            "trace_id": f"trace-prod-{idx}",
+            "span_id": f"sp-{idx}",
+            "name": "llm.chat",
+            "start_time": now,
+            "end_time": now,
+            "duration_ms": 50,
+            "attributes": {
+                "traject.project_id": str(proj_id),
+                "traject.agent_version_id": str(agent_ver_id),
+                "gen_ai.system": "openai",
+                "input.text": text,
+                "gen_ai.completion": "Password reset link sent",
+            },
+        }])
+
+    run = await evaluation_service.trigger_evaluation_run(
+        project_id=proj_id,
+        dataset_version_id=dv_id,
+        agent_version_id=agent_ver_id,
+        evaluator_configs=[{"evaluator_version_id": str(uuid.uuid4()), "code_ref": "exact_match", "weight": 1.0}],
+        name="prod-match-run",
+    )
+    res = await evaluation_service.execute_evaluation_run(
+        run_id=uuid.UUID(run["id"]),
+        dataset_version_id=dv_id,
+        agent_version_id=agent_ver_id,
+        evaluator_configs=[{"evaluator_version_id": str(uuid.uuid4()), "code_ref": "exact_match", "weight": 1.0}],
+    )
+    assert res["summary"]["matched_sessions_count"] == 1
+    assert res["summary"]["unmatched_sessions_count"] == 1
+
+    sched = await evaluation_service.create_schedule(
+        project_id=proj_id,
+        dataset_version_id=dv_id,
+        agent_version_id=agent_ver_id,
+        name="hourly-prod-eval",
+        cron_expression="0 * * * *",
+        evaluators=[{"evaluator_version_id": str(uuid.uuid4()), "code_ref": "exact_match", "weight": 1.0}],
+    )
+    trig = await evaluation_service.trigger_schedule(sched["id"])
+    assert trig is not None
+    assert trig["trigger"] == "SCHEDULED"

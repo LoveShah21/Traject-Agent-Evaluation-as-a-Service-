@@ -238,3 +238,50 @@ async def test_regression_pipeline_and_api_e2e():
         assert "summary" in report_data
         assert "report_markdown" in report_data
         assert len(report_data["report_markdown"]) > 100
+
+
+def test_ewma_and_cusum_detect_sustained_mild_drops():
+    from traject_regression import evaluate_cusum, evaluate_ewma
+
+    history = [0.96, 0.95, 0.97, 0.96, 0.95, 0.96]
+    ewma = evaluate_ewma(0.90, history)
+    cusum = evaluate_cusum(0.90, history)
+    assert ewma["is_out_of_control"] is True
+    assert cusum["is_out_of_control"] is True
+
+    spc = evaluate_spc_rules(0.89, history)
+    assert spc.is_out_of_control is True
+    assert any("EWMA" in r or "CUSUM" in r for r in spc.triggered_rules)
+
+
+def test_rca_prioritizes_version_metadata_over_raw_evidence_counts():
+    from traject_regression import analyze_root_cause
+
+    many_wrong_tool_results = [
+        {
+            "dataset_case_id": f"c{i}",
+            "session_id": f"s{i}",
+            "score": 0.0,
+            "status": "FAILED",
+            "evidence": [{"evidence_type": "wrong_tool", "message": "wrong tool"}],
+        }
+        for i in range(15)
+    ]
+
+    rca_prompt = analyze_root_cause(
+        current_run={"id": "r2"},
+        baseline_run={"id": "r1"},
+        current_results=many_wrong_tool_results,
+        agent_version_current={"prompt_hash": "p_v2", "model_provider": "openai", "model_name": "gpt-4o-mini"},
+        agent_version_baseline={"prompt_hash": "p_v1", "model_provider": "openai", "model_name": "gpt-4o-mini"},
+    )
+    assert rca_prompt.primary_cause == "PROMPT_DRIFT"
+
+    rca_retrieval = analyze_root_cause(
+        current_run={"id": "r3"},
+        baseline_run={"id": "r1"},
+        current_results=many_wrong_tool_results,
+        agent_version_current={"retrieval_corpus_version": "corpus_v2", "model_provider": "openai", "model_name": "gpt-4o-mini"},
+        agent_version_baseline={"retrieval_corpus_version": "corpus_v1", "model_provider": "openai", "model_name": "gpt-4o-mini"},
+    )
+    assert rca_retrieval.primary_cause == "RETRIEVAL_DRIFT"

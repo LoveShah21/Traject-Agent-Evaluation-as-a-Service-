@@ -25,6 +25,7 @@ class WorkerSettings(BaseSettings):
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_STREAM_KEY: str = "traject:traces:stream"
+    REDIS_TRACE_DLQ_KEY: str = "traject:traces:dlq"
     REDIS_EVAL_STREAM_KEY: str = "traject:evals:stream"
     REDIS_EVAL_DLQ_KEY: str = "traject:evals:dlq"
     REDIS_CONSUMER_GROUP: str = "traject_worker_group"

@@ -62,9 +62,44 @@ class TrajectWorker:
             worker_settings.REDIS_CONSUMER_NAME,
         )
 
+        last_schedule_check = 0.0
         while self.is_running:
             try:
+                now_mono = asyncio.get_event_loop().time()
+                if now_mono - last_schedule_check >= 60.0:
+                    last_schedule_check = now_mono
+                    try:
+                        from api.services.evaluation_service import evaluation_service
+                        await evaluation_service.trigger_due_schedules()
+                    except Exception as sched_err:
+                        logger.debug(f"Schedule check skipped: {sched_err}")
+
                 if db_manager.redis_client:
+                    # Reclaim idle pending messages from crashed consumers before reading new ones
+                    for sname in (worker_settings.REDIS_STREAM_KEY, worker_settings.REDIS_EVAL_STREAM_KEY):
+                        try:
+                            claimed = await db_manager.redis_client.xautoclaim(
+                                name=sname,
+                                groupname=worker_settings.REDIS_CONSUMER_GROUP,
+                                consumername=worker_settings.REDIS_CONSUMER_NAME,
+                                min_idle_time=60000,
+                                start_id="0-0",
+                                count=10,
+                            )
+                            claimed_msgs = claimed[1] if isinstance(claimed, (list, tuple)) and len(claimed) > 1 else []
+                            for message_id, message_data in claimed_msgs:
+                                if sname == worker_settings.REDIS_EVAL_STREAM_KEY:
+                                    await process_eval_stream_message(message_data)
+                                else:
+                                    await process_trace_stream_message(message_data)
+                                await db_manager.redis_client.xack(
+                                    sname,
+                                    worker_settings.REDIS_CONSUMER_GROUP,
+                                    message_id,
+                                )
+                        except Exception as claim_err:
+                            logger.debug(f"XAUTOCLAIM skipped/error for {sname}: {claim_err}")
+
                     entries = await db_manager.redis_client.xreadgroup(
                         groupname=worker_settings.REDIS_CONSUMER_GROUP,
                         consumername=worker_settings.REDIS_CONSUMER_NAME,
