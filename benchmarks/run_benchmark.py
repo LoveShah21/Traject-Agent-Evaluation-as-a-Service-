@@ -688,7 +688,7 @@ async def run_benchmark(live_stack: bool = False) -> None:
         f"- **Frozen Development Thresholds (seeds 101 to 105):** `min_sample_size={FROZEN_DEV_THRESHOLDS['min_sample_size']}`, `min_practical_drop={FROZEN_DEV_THRESHOLDS['min_practical_drop']}`, `ewma_lambda={FROZEN_DEV_THRESHOLDS['ewma_lambda']}`, `ewma_L={FROZEN_DEV_THRESHOLDS['ewma_L']}`, `cusum_k={FROZEN_DEV_THRESHOLDS['cusum_k']}`, `cusum_h={FROZEN_DEV_THRESHOLDS['cusum_h']}`.",
         f"- **Dataset Cases:** {len(cases)} golden cases per run ({len(run_records)} total runs, {total_traces} traces, {total_spans} OTLP spans).",
         f"- **Null Runs (50 runs, seeds 201 to 250):** Noise perturbation (`severity=0.15..0.47`) with benign extra `cache_lookup` calls (`p=0.08*sev`), equivalent tool alias `search_web` (`p=0.06*sev`), benign output wording prefix (`p=0.15*sev`), and occasional recoverable transient errors (`p=0.04*sev`). Observed null score range: min `{min(null_scores):.4f}`, mean `{mean_n:.4f}`, max `{max(null_scores):.4f}`, std `{std_n:.4f}`.",
-        f"- **Held-Out Perturbed Runs (80 runs, seeds 300 to 379):** 10 runs per `(type, severity)` across `prompt_change`, `model_swap`, `tool_schema_change`, and `retrieval_corpus_change` at subtle (`0.25`) and severe (`0.75`) magnitudes.",
+        "- **Held-Out Perturbed Runs (80 runs, seeds 300 to 379):** 10 runs per `(type, severity)` across `prompt_change`, `model_swap`, `tool_schema_change`, and `retrieval_corpus_change` at subtle (`0.25`) and severe (`0.75`) magnitudes.",
         "",
         "## 2. Headline Metrics",
         "",
