@@ -20,6 +20,7 @@ services:
       - ./infra/postgres/migrations/007_phase5_api_keys_rbac.sql:/docker-entrypoint-initdb.d/07_migration.sql:ro
       - ./infra/postgres/migrations/008_phase9_schema_reconciliation.sql:/docker-entrypoint-initdb.d/08_migration.sql:ro
       - ./infra/postgres/migrations/009_skipped_evaluation_sessions.sql:/docker-entrypoint-initdb.d/09_migration.sql:ro
+      - ./infra/postgres/migrations/010_async_eval_idempotency.sql:/docker-entrypoint-initdb.d/10_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traject -d traject"]

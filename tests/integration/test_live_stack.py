@@ -149,7 +149,18 @@ async def run_evaluation(
         },
     )
     res.raise_for_status()
-    return res.json()
+    run = res.json()
+    if run.get("status") in ("PENDING", "RUNNING"):
+        assert res.status_code == 202
+        run_id = run["id"]
+        completed = await wait_for(
+            lambda: client.get(f"/api/v1/evaluation-runs/{run_id}"),
+            lambda r: r.status_code == 200 and r.json().get("status") in ("COMPLETED", "FAILED"),
+            timeout=30.0,
+        )
+        assert completed is not None, f"evaluation run {run_id} never finished"
+        return completed.json()
+    return run
 
 
 # ── 8. health readiness ─────────────────────────────────────────────────────
@@ -176,7 +187,7 @@ async def test_reference_agent_trace_reaches_postgres_and_clickhouse(engineer_cl
         lambda: pg.fetchrow(
             "SELECT * FROM tracing.traces WHERE trace_id = $1;", trace_id
         ),
-        lambda row: row is not None,
+        lambda row: row is not None and row["span_count"] >= len(FULL_PLAN) + 3,
     )
     assert trace_row is not None, f"trace {trace_id} never reached Postgres"
     assert trace_row["status"] == "NORMALIZED"
@@ -452,7 +463,7 @@ async def test_regression_is_detected_and_dispatched_to_a_webhook(
         "SELECT * FROM regression.evaluation_reports WHERE evaluation_run_id = $1 ORDER BY format;",
         uuid.UUID(candidate["id"]),
     )
-    assert {r["format"] for r in reports} == {"json", "md"}
+    assert {r["format"] for r in reports} == {"csv", "json", "md"}
     for report in reports:
         assert report["report_type"] == "regression_summary"
         assert report["storage_key"].startswith(f"reports/run_{candidate['id']}/")

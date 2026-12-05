@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -156,3 +158,39 @@ def generate_evaluation_report(
         summary_json=summary_json,
         report_markdown=report_md
     )
+
+
+def generate_csv_report(results: List[Dict[str, Any]]) -> str:
+    """Renders per-result evaluation rows and evidence counts as CSV."""
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "case_key",
+        "dataset_case_id",
+        "session_id",
+        "evaluator_version_id",
+        "score",
+        "status",
+        "duration_ms",
+        "evidence_count",
+        "evidence_summary",
+    ])
+    for r in results:
+        ev_list = r.get("evidence") or []
+        ev_summary = "; ".join(
+            f"{e.get('evidence_type', '')}: {e.get('message', '')}"
+            for e in ev_list
+            if isinstance(e, dict)
+        )
+        writer.writerow([
+            r.get("case_key") or "",
+            r.get("dataset_case_id") or "",
+            r.get("session_id") or "",
+            r.get("evaluator_version_id") or "",
+            f"{float(r['score']):.4f}" if r.get("score") is not None else "",
+            r.get("status") or "",
+            r.get("duration_ms") if r.get("duration_ms") is not None else "",
+            len(ev_list),
+            ev_summary,
+        ])
+    return output.getvalue()

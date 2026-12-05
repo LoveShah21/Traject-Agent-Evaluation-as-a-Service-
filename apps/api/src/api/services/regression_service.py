@@ -9,6 +9,7 @@ from traject_regression import (
     collect_case_scores,
     compare_runs,
     evaluate_spc_rules,
+    generate_csv_report,
     generate_evaluation_report,
 )
 from traject_schemas.serialization import json_dumps, json_loads
@@ -267,14 +268,16 @@ class RegressionService:
         report_output.summary_json["statistics"] = comparison.model_dump()
 
         # 7. Persist the report artifacts to object storage and record pointers.
-        await self._persist_report(run_id, report_output)
+        csv_body = generate_csv_report(results)
+        await self._persist_report(run_id, report_output, csv_body=csv_body)
 
         return report_output
 
     async def _persist_report(
         self,
         run_id: UUID,
-        report_output: EvaluationReportOutput
+        report_output: EvaluationReportOutput,
+        csv_body: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Writes report artifacts to object storage and records pointer rows.
 
@@ -286,6 +289,8 @@ class RegressionService:
             ("json", json_dumps(report_output.summary_json)),
             ("md", report_output.report_markdown or ""),
         ]
+        if csv_body is not None:
+            artifacts.append(("csv", csv_body))
 
         written: List[Dict[str, Any]] = []
         for fmt, body in artifacts:
@@ -424,6 +429,79 @@ class RegressionService:
             ],
             "summary": artifacts.get("json"),
             "report_markdown": artifacts.get("md"),
+            "report_csv": artifacts.get("csv"),
+        }
+
+    async def compare_evaluation_runs(
+        self,
+        baseline_run_id: UUID,
+        candidate_run_id: UUID,
+        metric_name: str = METRIC_NAME,
+    ) -> Dict[str, Any]:
+        """Compares two evaluation runs statistically and returns per-case diffs."""
+        baseline_run = await evaluation_service.get_run(str(baseline_run_id))
+        candidate_run = await evaluation_service.get_run(str(candidate_run_id))
+        if not baseline_run:
+            raise ValueError(f"Baseline run '{baseline_run_id}' not found")
+        if not candidate_run:
+            raise ValueError(f"Candidate run '{candidate_run_id}' not found")
+
+        baseline_results = await evaluation_service.get_run_results(str(baseline_run_id))
+        candidate_results = await evaluation_service.get_run_results(str(candidate_run_id))
+
+        comparison = compare_runs(
+            baseline_scores=collect_case_scores(baseline_results),
+            candidate_scores=collect_case_scores(candidate_results),
+            metric_name=metric_name,
+        )
+
+        # Build per-case comparison rows for the dashboard
+        base_by_case: Dict[str, Dict[str, Any]] = {}
+        for r in baseline_results:
+            ck = str(r.get("case_key") or r.get("dataset_case_id") or "")
+            if ck:
+                base_by_case.setdefault(ck, {"scores": [], "results": []})
+                if r.get("score") is not None and r.get("status") != "SKIPPED":
+                    base_by_case[ck]["scores"].append(float(r["score"]))
+                base_by_case[ck]["results"].append(r)
+
+        cand_by_case: Dict[str, Dict[str, Any]] = {}
+        for r in candidate_results:
+            ck = str(r.get("case_key") or r.get("dataset_case_id") or "")
+            if ck:
+                cand_by_case.setdefault(ck, {"scores": [], "results": []})
+                if r.get("score") is not None and r.get("status") != "SKIPPED":
+                    cand_by_case[ck]["scores"].append(float(r["score"]))
+                cand_by_case[ck]["results"].append(r)
+
+        case_diffs = []
+        for ck in sorted(set(base_by_case.keys()) | set(cand_by_case.keys())):
+            b_scores = collect_case_scores(base_by_case.get(ck, {}).get("results", []))
+            c_scores = collect_case_scores(cand_by_case.get(ck, {}).get("results", []))
+            b_score = round(b_scores[0], 4) if b_scores else None
+            c_score = round(c_scores[0], 4) if c_scores else None
+            delta = (
+                round(c_score - b_score, 4)
+                if b_score is not None and c_score is not None else None
+            )
+            evidence = [
+                ev
+                for r in cand_by_case.get(ck, {}).get("results", [])
+                for ev in (r.get("evidence") or [])
+            ]
+            case_diffs.append({
+                "case_key": ck,
+                "baseline_score": b_score,
+                "candidate_score": c_score,
+                "score_delta": delta,
+                "evidence": evidence,
+            })
+
+        return {
+            "baseline_run": baseline_run,
+            "candidate_run": candidate_run,
+            "comparison": comparison.model_dump(),
+            "case_diffs": case_diffs,
         }
 
 

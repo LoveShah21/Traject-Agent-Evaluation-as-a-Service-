@@ -7,6 +7,7 @@ from .rca import (
 )
 from .report import (
     EvaluationReportOutput,
+    generate_csv_report,
     generate_evaluation_report,
 )
 from .spc import (
@@ -35,6 +36,7 @@ __all__ = [
     "RootCauseAttribution",
     "analyze_root_cause",
     "EvaluationReportOutput",
+    "generate_csv_report",
     "generate_evaluation_report",
     "detect_regression",
     "RegressionResult",

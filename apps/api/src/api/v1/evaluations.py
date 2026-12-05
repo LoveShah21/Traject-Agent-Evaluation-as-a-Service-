@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from api.core.security import require_engineer
@@ -48,6 +48,7 @@ class TriggerEvaluationRunRequest(BaseModel):
     trigger: str = "MANUAL"
     run_type: str = "CANDIDATE"  # BASELINE | CANDIDATE | PRODUCTION | BENCHMARK
     baseline_run_id: Optional[UUID] = None
+    idempotency_key: Optional[str] = None
     evaluators: List[EvaluatorRunConfig]
 
 
@@ -89,8 +90,12 @@ async def create_evaluator_version(evaluator_id: UUID, req: CreateEvaluatorVersi
 
 
 @router.post("/evaluation-runs", dependencies=[Depends(require_engineer)])
-async def trigger_evaluation_run(req: TriggerEvaluationRunRequest):
-    """Triggers an immutable evaluation run against a dataset version with weighted composite evaluators."""
+async def trigger_evaluation_run(
+    req: TriggerEvaluationRunRequest,
+    response: Response,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
+    """Triggers an immutable evaluation run (202 PENDING when queued to Redis worker)."""
     eval_configs = [e.model_dump() for e in req.evaluators]
     run = await evaluation_service.trigger_evaluation_run(
         project_id=req.project_id,
@@ -101,7 +106,10 @@ async def trigger_evaluation_run(req: TriggerEvaluationRunRequest):
         trigger=req.trigger,
         run_type=req.run_type,
         baseline_run_id=req.baseline_run_id,
+        idempotency_key=idempotency_key or req.idempotency_key,
     )
+    if run.get("status") == "PENDING":
+        response.status_code = 202
     return run
 
 
@@ -129,3 +137,13 @@ async def get_evaluation_run_results(run_id: str):
     """Gets granular case evaluation results and structured evidence diffs."""
     results = await evaluation_service.get_run_results(run_id)
     return {"results": results, "count": len(results)}
+
+
+@router.get("/runs/{run_id}/sessions")
+async def get_run_sessions(run_id: str):
+    """Gets per-session evaluated scores, statuses, and evidence for an evaluation run."""
+    run = await evaluation_service.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail=f"Evaluation run '{run_id}' not found")
+    sessions = await evaluation_service.get_run_sessions(run_id)
+    return {"run_id": run_id, "sessions": sessions, "count": len(sessions)}

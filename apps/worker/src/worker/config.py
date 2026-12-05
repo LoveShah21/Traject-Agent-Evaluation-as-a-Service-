@@ -26,8 +26,10 @@ class WorkerSettings(BaseSettings):
     REDIS_PORT: int = 6379
     REDIS_STREAM_KEY: str = "traject:traces:stream"
     REDIS_EVAL_STREAM_KEY: str = "traject:evals:stream"
+    REDIS_EVAL_DLQ_KEY: str = "traject:evals:dlq"
     REDIS_CONSUMER_GROUP: str = "traject_worker_group"
     REDIS_CONSUMER_NAME: str = "worker_1"
+    MAX_EVAL_RETRIES: int = 3
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

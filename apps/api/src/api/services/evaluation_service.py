@@ -13,6 +13,7 @@ from traject_schemas.evaluators import EvaluationResultSchema, ResultStatus
 from traject_schemas.serialization import json_dumps
 from traject_trajectory.reconstruction import SessionTrajectory
 
+from api.config import settings
 from api.core.database import db_manager
 from api.core.metrics import evaluation_duration, evaluator_runs, judge_latency
 from api.services.dataset_service import dataset_service
@@ -241,22 +242,38 @@ class EvaluationService:
         trigger: str = "MANUAL",
         run_type: str = "CANDIDATE",
         baseline_run_id: Optional[UUID] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Creates an evaluation run, links evaluators with weights, and executes the run."""
+        """Creates an evaluation run, links evaluators with weights, and enqueues or executes it."""
+        if idempotency_key:
+            if db_manager.pg_pool:
+                async with db_manager.pg_pool.acquire() as conn:
+                    existing = await conn.fetchrow("""
+                        SELECT * FROM evaluation.evaluation_runs
+                        WHERE project_id = $1 AND idempotency_key = $2;
+                    """, project_id, idempotency_key)
+                    if existing:
+                        return dict(existing)
+            else:
+                for r in _MEM_RUNS.values():
+                    if r.get("project_id") == str(project_id) and r.get("idempotency_key") == idempotency_key:
+                        return r
+
         run_id = uuid4()
         run_name = name or f"Eval Run {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
 
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
                 async with conn.transaction():
-                    await conn.execute("""
+                    row = await conn.fetchrow("""
                         INSERT INTO evaluation.evaluation_runs (
                             id, project_id, dataset_version_id, agent_version_id,
-                            name, trigger, status, run_type, baseline_run_id
+                            name, trigger, status, run_type, baseline_run_id, idempotency_key
                         ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING',
-                                  $7::evaluation.run_type, $8);
+                                  $7::evaluation.run_type, $8, $9)
+                        RETURNING *;
                     """, run_id, project_id, dataset_version_id, agent_version_id,
-                    run_name, trigger, run_type.upper(), baseline_run_id)
+                    run_name, trigger, run_type.upper(), baseline_run_id, idempotency_key)
 
                     for ec in evaluator_configs:
                         ev_id = UUID(str(ec["evaluator_version_id"]))
@@ -266,8 +283,9 @@ class EvaluationService:
                                 id, evaluation_run_id, evaluator_version_id, weight, is_required
                             ) VALUES ($1, $2, $3, $4, $5);
                         """, uuid4(), run_id, ev_id, weight, bool(ec.get("is_required", False)))
+            run_record = dict(row)
         else:
-            _MEM_RUNS[str(run_id)] = {
+            run_record = {
                 "id": str(run_id),
                 "project_id": str(project_id),
                 "dataset_version_id": str(dataset_version_id),
@@ -276,14 +294,30 @@ class EvaluationService:
                 "trigger": trigger,
                 "run_type": run_type.upper(),
                 "baseline_run_id": str(baseline_run_id) if baseline_run_id else None,
+                "idempotency_key": idempotency_key,
                 "status": "PENDING",
                 "overall_score": None,
                 "is_regression": False,
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
+            _MEM_RUNS[str(run_id)] = run_record
             _MEM_RUN_EVALUATORS[str(run_id)] = evaluator_configs
 
-        # Execute evaluation synchronously
+        if db_manager.redis_client:
+            await db_manager.redis_client.xadd(
+                settings.REDIS_EVAL_STREAM_KEY,
+                {
+                    "run_id": str(run_id),
+                    "project_id": str(project_id),
+                    "dataset_version_id": str(dataset_version_id),
+                    "agent_version_id": str(agent_version_id),
+                    "evaluators": json_dumps(evaluator_configs),
+                    "attempt": "1",
+                },
+            )
+            return run_record
+
+        # Offline unit-test mode without Redis: execute inline
         completed_run = await self.execute_evaluation_run(
             run_id=run_id,
             dataset_version_id=dataset_version_id,
@@ -370,6 +404,15 @@ class EvaluationService:
     ) -> Dict[str, Any]:
         """Executes all evaluators across all cases in the dataset version, writes evidence, and calculates composite score."""
         start_time = datetime.now(timezone.utc)
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE evaluation.evaluation_runs SET status = 'RUNNING', started_at = $2 WHERE id = $1;",
+                    run_id, start_time,
+                )
+        elif str(run_id) in _MEM_RUNS:
+            _MEM_RUNS[str(run_id)].update(status="RUNNING", started_at=start_time.isoformat())
+
         cases = await dataset_service.get_version_cases(str(dataset_version_id))
         sessions = []
         page_size = 100
@@ -576,6 +619,44 @@ class EvaluationService:
                 return [dict(r) for r in rows]
 
         return _MEM_RESULTS.get(run_id, [])
+
+    async def get_run_sessions(self, run_id: str) -> List[Dict[str, Any]]:
+        """Returns evaluated sessions and their per-case scores and evidence for a run."""
+        results = await self.get_run_results(run_id)
+        sessions_by_key: Dict[str, Dict[str, Any]] = {}
+        for idx, r in enumerate(results):
+            key = str(r.get("session_id") or f"skipped:{r.get('dataset_case_id') or idx}")
+            entry = sessions_by_key.setdefault(
+                key,
+                {
+                    "session_id": str(r["session_id"]) if r.get("session_id") else None,
+                    "dataset_case_id": str(r["dataset_case_id"]) if r.get("dataset_case_id") else None,
+                    "case_key": r.get("case_key"),
+                    "results": [],
+                    "evidence": [],
+                    "status": "PASSED",
+                    "score": None,
+                },
+            )
+            entry["results"].append(r)
+            for ev in r.get("evidence") or []:
+                entry["evidence"].append(ev)
+
+        out = []
+        for entry in sessions_by_key.values():
+            scores = collect_case_scores(entry["results"])
+            entry["score"] = round(scores[0], 4) if scores else None
+            statuses = {r.get("status") for r in entry["results"]}
+            if "ERROR" in statuses:
+                entry["status"] = "ERROR"
+            elif "FAILED" in statuses:
+                entry["status"] = "FAILED"
+            elif statuses == {"SKIPPED"}:
+                entry["status"] = "SKIPPED"
+            else:
+                entry["status"] = "PASSED"
+            out.append(entry)
+        return out
 
 
 evaluation_service = EvaluationService()

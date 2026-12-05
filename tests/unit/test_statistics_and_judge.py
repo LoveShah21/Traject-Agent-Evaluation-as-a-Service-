@@ -184,3 +184,63 @@ def test_judge_prompt_asks_for_the_json_contract():
     assert "Respond with JSON only" in prompt
     assert '"criterion_scores"' in prompt
     assert "relevance" in prompt
+
+
+@pytest.mark.asyncio
+async def test_judge_calls_mocked_openai_provider_and_records_model_grade(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, MagicMock
+
+    import httpx
+    from traject_schemas.evaluators import ResultStatus
+    from traject_schemas.events import CanonicalEvent, EventType
+    from traject_trajectory.reconstruction import SessionTrajectory
+
+    mock_response = MagicMock()
+    mock_response.raise_for_status = MagicMock()
+    mock_response.json.return_value = {
+        "choices": [
+            {
+                "message": {
+                    "content": (
+                        '{"score": 0.88, "confidence": 0.94, '
+                        '"rationale": "Accurate tool usage.", '
+                        '"criterion_scores": {"relevance": 0.9, "faithfulness": 0.86}}'
+                    )
+                }
+            }
+        ]
+    }
+    post_spy = AsyncMock(return_value=mock_response)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post_spy)
+
+    judge = LLMJudgeEvaluator(config={
+        "model_provider": "openai",
+        "model_name": "gpt-4o-mini",
+        "api_key": "sk-test-mocked",
+    })
+    traj = SessionTrajectory(
+        trace_id="t-mock-judge",
+        is_complete=True,
+        events=[
+            CanonicalEvent(
+                event_id="e1",
+                trace_id="t-mock-judge",
+                span_id="s1",
+                timestamp=datetime.now(timezone.utc),
+                event_type=EventType.LLM_CALL,
+                name="llm.answer",
+                result="42",
+            )
+        ],
+        trajectory_hash="h1",
+        total_spans=1,
+    )
+    res = await judge.evaluate(traj, reference={"input": "Meaning?", "expected_output": "42"})
+    post_spy.assert_awaited_once()
+    assert res.status == ResultStatus.PASSED
+    assert res.score == 0.88
+    assert res.metadata["grader"] == "openai"
+    assert res.metadata["is_model_graded"] is True
+    assert res.metadata["judge_model"] == "openai/gpt-4o-mini"
+    assert res.metadata["confidence"] == 0.94

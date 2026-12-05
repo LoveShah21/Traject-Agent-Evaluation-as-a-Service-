@@ -1,10 +1,12 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
+from traject_regression import generate_csv_report
 
 from api.core.security import require_engineer
+from api.services.evaluation_service import evaluation_service
 from api.services.notification_service import notification_service
 from api.services.regression_service import regression_service
 
@@ -20,6 +22,12 @@ class WebhookCreateRequest(BaseModel):
     kind: str  # 'SLACK', 'GENERIC', 'EMAIL'
     target_url: str
     min_severity: str = "MEDIUM"  # 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'
+
+
+class ComparisonRequest(BaseModel):
+    baseline_run_id: UUID
+    candidate_run_id: UUID
+    metric_name: str = "composite_score"
 
 
 @router.get("/regressions")
@@ -47,12 +55,53 @@ async def acknowledge_regression(event_id: str, req: Optional[AcknowledgeRequest
     return updated
 
 
+@router.get("/alerts")
+async def list_alerts(
+    project_id: Optional[UUID] = Query(None),
+    severity: Optional[str] = Query(None),
+    acknowledged: Optional[bool] = Query(None),
+):
+    """Lists regression alerts across projects."""
+    alerts = await regression_service.list_regressions(
+        project_id=project_id,
+        severity=severity,
+        acknowledged=acknowledged,
+    )
+    return {"alerts": alerts, "count": len(alerts)}
+
+
+@router.post("/comparisons")
+async def compare_runs_endpoint(req: ComparisonRequest):
+    """Compares two evaluation runs statistically and returns per-case diffs."""
+    try:
+        return await regression_service.compare_evaluation_runs(
+            baseline_run_id=req.baseline_run_id,
+            candidate_run_id=req.candidate_run_id,
+            metric_name=req.metric_name,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 @router.get("/reports/{evaluation_run_id}")
-async def get_evaluation_report(evaluation_run_id: str):
-    """Retrieves full evaluation report including SPC control chart data and formatted Markdown report."""
+async def get_evaluation_report(
+    evaluation_run_id: str,
+    format: Optional[str] = Query(None, description="Optional export format: json, md, or csv"),
+):
+    """Retrieves full evaluation report including SPC control chart data and formatted Markdown/CSV report."""
     report = await regression_service.get_report(evaluation_run_id)
     if not report:
         raise HTTPException(status_code=404, detail=f"Evaluation report for run '{evaluation_run_id}' not found")
+    if format and format.lower() == "csv":
+        csv_body = report.get("report_csv")
+        if csv_body is None:
+            results = await evaluation_service.get_run_results(evaluation_run_id)
+            csv_body = generate_csv_report(results)
+        return Response(
+            content=csv_body,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="report_{evaluation_run_id}.csv"'},
+        )
     return report
 
 
