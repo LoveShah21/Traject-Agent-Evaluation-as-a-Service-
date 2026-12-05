@@ -42,8 +42,41 @@ export default function DashboardPage() {
   const [scoreHistory, setScoreHistory] = useState<ScoreHistoryResponse | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showTriggerModal, setShowTriggerModal] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [passcode, setPasscode] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then((res) => {
+        setIsAuthenticated(res.ok);
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        setIsAuthenticated(false);
+        setAuthChecked(true);
+      });
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    const res = await fetch("/api/auth/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passcode }),
+    });
+    if (res.ok) {
+      setIsAuthenticated(true);
+      setPasscode("");
+    } else {
+      setAuthError("Invalid dashboard passcode.");
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
     api
       .getProjects()
       .then((projs) => {
@@ -53,7 +86,7 @@ export default function DashboardPage() {
         }
       })
       .catch((err) => console.error("Error loading projects:", err));
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!selectedProjectId) return;
@@ -123,8 +156,60 @@ export default function DashboardPage() {
   }, [selectedProjectId, selectedAgentVersionId]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (isAuthenticated) {
+      loadData();
+    }
+  }, [isAuthenticated, loadData]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-[#090d16] text-slate-300 flex items-center justify-center text-sm">
+        Checking dashboard session...
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[#090d16] text-slate-100 flex items-center justify-center p-6">
+        <form
+          onSubmit={handleLogin}
+          className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/80 p-6 space-y-4 shadow-xl"
+        >
+          <div className="space-y-1">
+            <h1 className="text-lg font-bold text-white">Traject Dashboard</h1>
+            <p className="text-xs text-slate-400">
+              Sign in to access evaluation runs, traces, and regression alerts.
+            </p>
+          </div>
+          {authError && (
+            <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
+              {authError}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <label htmlFor="dashboard-passcode" className="text-xs font-medium text-slate-300">
+              Dashboard Passcode
+            </label>
+            <input
+              id="dashboard-passcode"
+              type="password"
+              value={passcode}
+              onChange={(e) => setPasscode(e.target.value)}
+              placeholder="Enter passcode"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold py-2 transition-colors"
+          >
+            Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 flex">
