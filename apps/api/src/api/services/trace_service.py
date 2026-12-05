@@ -270,7 +270,14 @@ class TraceService:
                             """, trace_db_id, trace_id, project_id, agent_version_id, start_time, end_time,
                             "NORMALIZED", len(trace_spans), trajectory.is_complete)
 
-                            # 2. Insert into tracing.sessions
+                            # 2. Upsert into tracing.sessions without forking a trace across collector batches
+                            existing_sess_id = await conn.fetchval(
+                                "SELECT id FROM tracing.sessions WHERE trace_id = $1 LIMIT 1;",
+                                trace_id,
+                            )
+                            if existing_sess_id:
+                                session_id = existing_sess_id
+
                             await conn.execute("""
                                 INSERT INTO tracing.sessions (
                                     id, project_id, trace_id, agent_version_id, trajectory_hash,

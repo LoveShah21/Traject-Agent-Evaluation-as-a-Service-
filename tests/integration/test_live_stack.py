@@ -672,18 +672,27 @@ async def test_cross_workspace_denial_on_live_stack(engineer_client, pg):
     project_a = provisioned["project_id"]
     agent_ver_a = provisioned["versions"][0]
 
-    # Create workspace B and a viewer/engineer API key scoped strictly to workspace B
+    # Create workspace B, user B, membership, and an API key scoped strictly to workspace B
     ws_b = uuid.uuid4()
+    user_b = uuid.uuid4()
     key_b = f"traject_ws_b_{uuid.uuid4().hex[:12]}"
     key_hash = hashlib.sha256(key_b.encode("utf-8")).hexdigest()
     await pg.execute(
-        "INSERT INTO identity.workspaces (id, name, slug) VALUES ($1, $2, $3);",
+        "INSERT INTO core.workspaces (id, name, slug) VALUES ($1, $2, $3);",
         ws_b, f"Workspace B {ws_b.hex[:6]}", f"ws-b-{ws_b.hex[:6]}",
     )
     await pg.execute(
-        "INSERT INTO identity.api_keys (id, workspace_id, name, key_prefix, key_hash, role) "
-        "VALUES ($1, $2, $3, $4, $5, 'ENGINEER');",
-        uuid.uuid4(), ws_b, "ws-b-key", key_b[:12], key_hash,
+        "INSERT INTO identity.users (id, email, name) VALUES ($1, $2, $3);",
+        user_b, f"userb_{ws_b.hex[:6]}@traject.local", "Workspace B User",
+    )
+    await pg.execute(
+        "INSERT INTO identity.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'ENGINEER');",
+        ws_b, user_b,
+    )
+    await pg.execute(
+        "INSERT INTO identity.api_keys (id, user_id, name, key_prefix, key_hash) "
+        "VALUES ($1, $2, $3, $4, $5);",
+        uuid.uuid4(), user_b, "ws-b-key", key_b[:12], key_hash,
     )
 
     api_url = os.environ.get("TRAJECT_API_URL", "http://api:8000")
