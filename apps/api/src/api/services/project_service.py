@@ -75,52 +75,46 @@ class ProjectService:
 
     async def get_projects(self) -> List[Dict[str, Any]]:
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    rows = await conn.fetch("SELECT * FROM core.projects ORDER BY created_at DESC;")
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error querying projects: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                rows = await conn.fetch("SELECT * FROM core.projects ORDER BY created_at DESC;")
+                return [dict(r) for r in rows]
         return list(_MEM_PROJECTS.values())
 
     async def create_project(self, name: str, slug: str, description: Optional[str] = None, workspace_id: Optional[UUID] = None) -> Dict[str, Any]:
         ws_id = workspace_id or self.DEFAULT_WORKSPACE_ID
         proj_id = uuid4()
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        INSERT INTO core.projects (id, workspace_id, name, slug, description)
-                        VALUES ($1, $2, $3, $4, $5)
-                        RETURNING *;
-                    """, proj_id, ws_id, name, slug, description)
-                    return dict(row)
-            except Exception as e:
-                logger.error(f"Error creating project in DB: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    INSERT INTO core.projects (id, workspace_id, name, slug, description)
+                    VALUES ($1, $2, $3, $4, $5)
+                    RETURNING *;
+                """, proj_id, ws_id, name, slug, description)
+                res = dict(row)
+        else:
+            res = {
+                "id": str(proj_id),
+                "workspace_id": str(ws_id),
+                "name": name,
+                "slug": slug,
+                "description": description
+            }
+            _MEM_PROJECTS[str(proj_id)] = res
 
-        res = {
-            "id": str(proj_id),
-            "workspace_id": str(ws_id),
-            "name": name,
-            "slug": slug,
-            "description": description
-        }
-        _MEM_PROJECTS[str(proj_id)] = res
+        from api.services.evaluation_service import evaluation_service
+        await evaluation_service.ensure_builtin_evaluators(UUID(str(res["id"])))
         return res
 
     async def create_agent(self, project_id: UUID, name: str, description: Optional[str] = None) -> Dict[str, Any]:
         agent_id = uuid4()
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        INSERT INTO core.agents (id, project_id, name, description)
-                        VALUES ($1, $2, $3, $4)
-                        RETURNING *;
-                    """, agent_id, project_id, name, description)
-                    return dict(row)
-            except Exception as e:
-                logger.error(f"Error creating agent: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    INSERT INTO core.agents (id, project_id, name, description)
+                    VALUES ($1, $2, $3, $4)
+                    RETURNING *;
+                """, agent_id, project_id, name, description)
+                return dict(row)
 
         res = {
             "id": str(agent_id),
@@ -143,17 +137,14 @@ class ProjectService:
     ) -> Dict[str, Any]:
         ver_id = uuid4()
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        INSERT INTO core.agent_versions (
-                            id, agent_id, version, commit_sha, model_provider, model_name, prompt_hash, config_hash
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                        RETURNING *;
-                    """, ver_id, agent_id, version, commit_sha, model_provider, model_name, prompt_hash, config_hash)
-                    return dict(row)
-            except Exception as e:
-                logger.error(f"Error creating agent version: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    INSERT INTO core.agent_versions (
+                        id, agent_id, version, commit_sha, model_provider, model_name, prompt_hash, config_hash
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    RETURNING *;
+                """, ver_id, agent_id, version, commit_sha, model_provider, model_name, prompt_hash, config_hash)
+                return dict(row)
 
         res = {
             "id": str(ver_id),
@@ -161,10 +152,54 @@ class ProjectService:
             "version": version,
             "commit_sha": commit_sha,
             "model_provider": model_provider,
-            "model_name": model_name
+            "model_name": model_name,
+            "prompt_hash": prompt_hash,
+            "config_hash": config_hash,
         }
         _MEM_AGENT_VERSIONS[str(ver_id)] = res
         return res
+
+    async def get_agent_version(self, agent_version_id: UUID | str) -> Optional[Dict[str, Any]]:
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    "SELECT * FROM core.agent_versions WHERE id = $1;",
+                    UUID(str(agent_version_id)),
+                )
+                return dict(row) if row else None
+        return _MEM_AGENT_VERSIONS.get(str(agent_version_id))
+
+    async def list_agents(self, project_id: Optional[UUID] = None) -> List[Dict[str, Any]]:
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                if project_id:
+                    rows = await conn.fetch(
+                        "SELECT * FROM core.agents WHERE project_id = $1 ORDER BY created_at DESC;",
+                        project_id,
+                    )
+                else:
+                    rows = await conn.fetch("SELECT * FROM core.agents ORDER BY created_at DESC;")
+                return [dict(r) for r in rows]
+        agents = list(_MEM_AGENTS.values())
+        if project_id:
+            agents = [a for a in agents if a.get("project_id") == str(project_id)]
+        return agents
+
+    async def list_agent_versions(self, agent_id: Optional[UUID] = None) -> List[Dict[str, Any]]:
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                if agent_id:
+                    rows = await conn.fetch(
+                        "SELECT * FROM core.agent_versions WHERE agent_id = $1 ORDER BY created_at DESC;",
+                        agent_id,
+                    )
+                else:
+                    rows = await conn.fetch("SELECT * FROM core.agent_versions ORDER BY created_at DESC;")
+                return [dict(r) for r in rows]
+        versions = list(_MEM_AGENT_VERSIONS.values())
+        if agent_id:
+            versions = [v for v in versions if v.get("agent_id") == str(agent_id)]
+        return versions
 
 
 project_service = ProjectService()

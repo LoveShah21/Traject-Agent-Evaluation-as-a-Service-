@@ -8,7 +8,8 @@ from traject_evaluator_sdk.evaluators import (
     BUILTIN_EVALUATORS,
     TrajectoryEvaluator,
 )
-from traject_schemas.evaluators import ResultStatus
+from traject_regression import collect_case_scores
+from traject_schemas.evaluators import EvaluationResultSchema, ResultStatus
 from traject_schemas.serialization import json_dumps
 from traject_trajectory.reconstruction import SessionTrajectory
 
@@ -68,46 +69,93 @@ class EvaluationService:
             eval_id = uuid4()
             ver_id = uuid4()
             if db_manager.pg_pool:
-                try:
-                    async with db_manager.pg_pool.acquire() as conn:
+                async with db_manager.pg_pool.acquire() as conn:
+                    await conn.execute("""
+                        INSERT INTO evaluation.evaluators (id, project_id, name, description, evaluator_type, is_builtin)
+                        VALUES ($1, $2, $3, $4, $5::evaluation.evaluator_type, true)
+                        ON CONFLICT (project_id, name) DO NOTHING;
+                    """, eval_id, project_id, name, desc, etype)
+
+                    row = await conn.fetchrow("""
+                        SELECT id FROM evaluation.evaluators WHERE project_id = $1 AND name = $2;
+                    """, project_id, name)
+                    if row:
+                        e_id = row["id"]
                         await conn.execute("""
-                            INSERT INTO evaluation.evaluators (id, project_id, name, description, evaluator_type, is_builtin)
-                            VALUES ($1, $2, $3, $4, $5::evaluation.evaluator_type, true)
-                            ON CONFLICT (project_id, name) DO NOTHING;
-                        """, eval_id, project_id, name, desc, etype)
+                            INSERT INTO evaluation.evaluator_versions (
+                                id, evaluator_id, version, code_ref, config_hash
+                            ) VALUES ($1, $2, 1, $3, $4)
+                            ON CONFLICT (evaluator_id, version) DO NOTHING;
+                        """, ver_id, e_id, code_ref,
+                        compute_evaluator_config_hash(code_ref, {}, None, None, None, None))
+            else:
+                existing = next(
+                    (e for e in _MEM_EVALUATORS.values()
+                     if e.get("project_id") == str(project_id) and e.get("name") == name),
+                    None,
+                )
+                if not existing:
+                    _MEM_EVALUATORS[str(eval_id)] = {
+                        "id": str(eval_id),
+                        "project_id": str(project_id),
+                        "name": name,
+                        "description": desc,
+                        "evaluator_type": etype,
+                        "is_builtin": True
+                    }
+                    _MEM_EVALUATOR_VERSIONS[str(ver_id)] = {
+                        "id": str(ver_id),
+                        "evaluator_id": str(eval_id),
+                        "version": 1,
+                        "code_ref": code_ref,
+                        "config": {},
+                        "config_hash": compute_evaluator_config_hash(code_ref, {}, None, None, None, None),
+                    }
 
-                        # Fetch id
-                        row = await conn.fetchrow("""
-                            SELECT id FROM evaluation.evaluators WHERE project_id = $1 AND name = $2;
-                        """, project_id, name)
-                        if row:
-                            e_id = row["id"]
-                            await conn.execute("""
-                                INSERT INTO evaluation.evaluator_versions (
-                                    id, evaluator_id, version, code_ref, config_hash
-                                ) VALUES ($1, $2, 1, $3, $4)
-                                ON CONFLICT (evaluator_id, version) DO NOTHING;
-                            """, ver_id, e_id, code_ref,
-                            compute_evaluator_config_hash(code_ref, {}, None, None, None, None))
-                except Exception as e:
-                    logger.warning(f"Error ensuring builtin evaluator '{name}': {e}")
+    async def list_evaluators(self, project_id: Optional[UUID] = None) -> List[Dict[str, Any]]:
+        """Lists evaluators and their versions, ensuring built-ins exist when a project is given."""
+        if project_id:
+            await self.ensure_builtin_evaluators(project_id)
 
-            # Memory store
-            _MEM_EVALUATORS[name] = {
-                "id": str(eval_id),
-                "project_id": str(project_id),
-                "name": name,
-                "description": desc,
-                "evaluator_type": etype,
-                "is_builtin": True
-            }
-            _MEM_EVALUATOR_VERSIONS[str(eval_id)] = {
-                "id": str(ver_id),
-                "evaluator_id": str(eval_id),
-                "version": 1,
-                "code_ref": code_ref,
-                "config": {}
-            }
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                if project_id:
+                    rows = await conn.fetch(
+                        "SELECT * FROM evaluation.evaluators WHERE project_id = $1 ORDER BY is_builtin DESC, name ASC;",
+                        project_id,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        "SELECT * FROM evaluation.evaluators ORDER BY is_builtin DESC, name ASC;"
+                    )
+                evaluators = [dict(r) for r in rows]
+                if not evaluators:
+                    return []
+                eval_ids = [UUID(str(e["id"])) for e in evaluators]
+                ver_rows = await conn.fetch(
+                    "SELECT * FROM evaluation.evaluator_versions WHERE evaluator_id = ANY($1::uuid[]) ORDER BY version DESC;",
+                    eval_ids,
+                )
+                versions_by_eval: Dict[str, List[Dict[str, Any]]] = {}
+                for vr in ver_rows:
+                    vdict = dict(vr)
+                    versions_by_eval.setdefault(str(vdict["evaluator_id"]), []).append(vdict)
+                for ev in evaluators:
+                    ev["versions"] = versions_by_eval.get(str(ev["id"]), [])
+                return evaluators
+
+        evals = list(_MEM_EVALUATORS.values())
+        if project_id:
+            evals = [e for e in evals if e.get("project_id") == str(project_id)]
+        result = []
+        for ev in evals:
+            ev_copy = dict(ev)
+            ev_copy["versions"] = [
+                v for v in _MEM_EVALUATOR_VERSIONS.values()
+                if str(v.get("evaluator_id")) == str(ev["id"])
+            ]
+            result.append(ev_copy)
+        return result
 
     async def create_evaluator(
         self,
@@ -119,16 +167,13 @@ class EvaluationService:
     ) -> Dict[str, Any]:
         eval_id = uuid4()
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        INSERT INTO evaluation.evaluators (id, project_id, name, description, evaluator_type, is_builtin)
-                        VALUES ($1, $2, $3, $4, $5::evaluation.evaluator_type, $6)
-                        RETURNING *;
-                    """, eval_id, project_id, name, description, evaluator_type, is_builtin)
-                    return dict(row)
-            except Exception as e:
-                logger.error(f"Error creating evaluator: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    INSERT INTO evaluation.evaluators (id, project_id, name, description, evaluator_type, is_builtin)
+                    VALUES ($1, $2, $3, $4, $5::evaluation.evaluator_type, $6)
+                    RETURNING *;
+                """, eval_id, project_id, name, description, evaluator_type, is_builtin)
+                return dict(row)
 
         res = {
             "id": str(eval_id),
@@ -159,19 +204,16 @@ class EvaluationService:
             code_ref, cfg, prompt_template, rubric, model_provider, model_name, temperature
         )
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        INSERT INTO evaluation.evaluator_versions (
-                            id, evaluator_id, version, code_ref, config, prompt_template, rubric,
-                            model_provider, model_name, temperature, config_hash
-                        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11)
-                        RETURNING *;
-                    """, ver_id, evaluator_id, version, code_ref, cfg, prompt_template,
-                    rubric, model_provider, model_name, temperature, config_hash)
-                    return dict(row)
-            except Exception as e:
-                logger.error(f"Error creating evaluator version: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    INSERT INTO evaluation.evaluator_versions (
+                        id, evaluator_id, version, code_ref, config, prompt_template, rubric,
+                        model_provider, model_name, temperature, config_hash
+                    ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11)
+                    RETURNING *;
+                """, ver_id, evaluator_id, version, code_ref, cfg, prompt_template,
+                rubric, model_provider, model_name, temperature, config_hash)
+                return dict(row)
 
         res = {
             "id": str(ver_id),
@@ -197,51 +239,49 @@ class EvaluationService:
         evaluator_configs: List[Dict[str, Any]],
         name: Optional[str] = None,
         trigger: str = "MANUAL",
-        run_type: str = "CANDIDATE"
+        run_type: str = "CANDIDATE",
+        baseline_run_id: Optional[UUID] = None,
     ) -> Dict[str, Any]:
         """Creates an evaluation run, links evaluators with weights, and executes the run."""
         run_id = uuid4()
         run_name = name or f"Eval Run {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
 
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    async with conn.transaction():
+            async with db_manager.pg_pool.acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute("""
+                        INSERT INTO evaluation.evaluation_runs (
+                            id, project_id, dataset_version_id, agent_version_id,
+                            name, trigger, status, run_type, baseline_run_id
+                        ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING',
+                                  $7::evaluation.run_type, $8);
+                    """, run_id, project_id, dataset_version_id, agent_version_id,
+                    run_name, trigger, run_type.upper(), baseline_run_id)
+
+                    for ec in evaluator_configs:
+                        ev_id = UUID(str(ec["evaluator_version_id"]))
+                        weight = float(ec.get("weight", 1.0))
                         await conn.execute("""
-                            INSERT INTO evaluation.evaluation_runs (
-                                id, project_id, dataset_version_id, agent_version_id,
-                                name, trigger, status, run_type
-                            ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING',
-                                      $7::evaluation.run_type);
-                        """, run_id, project_id, dataset_version_id, agent_version_id,
-                        run_name, trigger, run_type.upper())
-
-                        for ec in evaluator_configs:
-                            ev_id = UUID(str(ec["evaluator_version_id"]))
-                            weight = float(ec.get("weight", 1.0))
-                            await conn.execute("""
-                                INSERT INTO evaluation.evaluation_run_evaluators (
-                                    id, evaluation_run_id, evaluator_version_id, weight, is_required
-                                ) VALUES ($1, $2, $3, $4, $5);
-                            """, uuid4(), run_id, ev_id, weight, bool(ec.get("is_required", False)))
-            except Exception as e:
-                logger.error(f"Error creating evaluation run in DB: {e}")
-
-        # Memory store record
-        _MEM_RUNS[str(run_id)] = {
-            "id": str(run_id),
-            "project_id": str(project_id),
-            "dataset_version_id": str(dataset_version_id),
-            "agent_version_id": str(agent_version_id),
-            "name": run_name,
-            "trigger": trigger,
-            "run_type": run_type.upper(),
-            "status": "PENDING",
-            "overall_score": None,
-            "is_regression": False,
-            "created_at": datetime.now(timezone.utc).isoformat()
-        }
-        _MEM_RUN_EVALUATORS[str(run_id)] = evaluator_configs
+                            INSERT INTO evaluation.evaluation_run_evaluators (
+                                id, evaluation_run_id, evaluator_version_id, weight, is_required
+                            ) VALUES ($1, $2, $3, $4, $5);
+                        """, uuid4(), run_id, ev_id, weight, bool(ec.get("is_required", False)))
+        else:
+            _MEM_RUNS[str(run_id)] = {
+                "id": str(run_id),
+                "project_id": str(project_id),
+                "dataset_version_id": str(dataset_version_id),
+                "agent_version_id": str(agent_version_id),
+                "name": run_name,
+                "trigger": trigger,
+                "run_type": run_type.upper(),
+                "baseline_run_id": str(baseline_run_id) if baseline_run_id else None,
+                "status": "PENDING",
+                "overall_score": None,
+                "is_regression": False,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }
+            _MEM_RUN_EVALUATORS[str(run_id)] = evaluator_configs
 
         # Execute evaluation synchronously
         completed_run = await self.execute_evaluation_run(
@@ -304,10 +344,42 @@ class EvaluationService:
         agent_version_id: UUID,
         evaluator_configs: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
+        try:
+            return await self._execute_evaluation_run(
+                run_id, dataset_version_id, agent_version_id, evaluator_configs
+            )
+        except Exception:
+            completed_at = datetime.now(timezone.utc)
+            if db_manager.pg_pool:
+                async with db_manager.pg_pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE evaluation.evaluation_runs SET status = 'FAILED', "
+                        "completed_at = $2 WHERE id = $1;",
+                        run_id, completed_at,
+                    )
+            elif str(run_id) in _MEM_RUNS:
+                _MEM_RUNS[str(run_id)].update(status="FAILED", completed_at=completed_at.isoformat())
+            raise
+
+    async def _execute_evaluation_run(
+        self,
+        run_id: UUID,
+        dataset_version_id: UUID,
+        agent_version_id: UUID,
+        evaluator_configs: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
         """Executes all evaluators across all cases in the dataset version, writes evidence, and calculates composite score."""
         start_time = datetime.now(timezone.utc)
         cases = await dataset_service.get_version_cases(str(dataset_version_id))
-        sessions = await trace_service.list_sessions(agent_version_id=agent_version_id)
+        sessions = []
+        page_size = 100
+        while True:
+            page = await trace_service.list_sessions(
+                agent_version_id=agent_version_id, limit=page_size, offset=len(sessions)
+            )
+            sessions.extend(page)
+            if len(page) < page_size:
+                break
 
         # Resolve the real reconstructed trajectory for every candidate session.
         # `tracing.sessions` rows carry metadata only; the observed tool/LLM
@@ -322,13 +394,7 @@ class EvaluationService:
             for case_id_tag in resolved["case_ids"]:
                 session_map.setdefault(case_id_tag, resolved)
 
-        default_session = resolved_sessions[0] if resolved_sessions else None
-
-        evaluator_scores_weighted: List[tuple] = []  # (score, weight)
         all_results: List[Dict[str, Any]] = []
-        # Cases a required evaluator failed. DATABASE_DESIGN.md §4: a required
-        # evaluator failing fails the case regardless of the composite score.
-        failed_required_cases: set = set()
 
         for ec in evaluator_configs:
             eval_ver_id = ec.get("evaluator_version_id")
@@ -341,49 +407,27 @@ class EvaluationService:
             evaluator_cls = BUILTIN_EVALUATORS.get(str(code_ref).lower(), TrajectoryEvaluator)
             evaluator_instance = evaluator_cls(config=config)
 
-            case_scores = []
             for case in cases:
                 case_key = case.get("case_key", "default")
-                matched_session = session_map.get(case_key) or default_session
+                matched_session = session_map.get(case_key)
+                session_id = matched_session["id"] if matched_session else None
 
                 if matched_session is None:
-                    # No observed session exists for this agent version at all.
-                    # Evaluate against an empty trajectory rather than inventing
-                    # one, so the resulting evidence reflects reality.
-                    logger.warning(
-                        f"No session found for agent_version {agent_version_id} "
-                        f"while evaluating case '{case_key}'; evaluating empty trajectory"
-                    )
-                    session_id = str(uuid4())
-                    trajectory = SessionTrajectory(
-                        trace_id="",
-                        is_complete=False,
-                        events=[],
-                        trajectory_hash="",
-                        total_spans=0
+                    eval_result = EvaluationResultSchema(
+                        status=ResultStatus.SKIPPED, metadata={"reason": "no_matching_session"}
                     )
                 else:
-                    session_id = matched_session["id"]
-                    trajectory = matched_session["trajectory"]
-
-                ref_payload = {
-                    "input": case.get("input"),
-                    "expected_output": case.get("expected_output"),
-                    "expected_trajectory": case.get("expected_trajectory"),
-                    "constraints": case.get("constraints")
-                }
-
-                try:
-                    eval_result = await evaluator_instance.evaluate(
-                        trajectory, reference=ref_payload
-                    )
-                except Exception as e:
-                    evaluator_runs.labels(evaluator=str(code_ref), outcome="error").inc()
-                    logger.error(
-                        f"Evaluator '{code_ref}' raised on case '{case_key}': {e}",
-                        exc_info=True,
-                    )
-                    raise
+                    reference = {key: case.get(key) for key in (
+                        "input", "expected_output", "expected_trajectory", "constraints"
+                    )}
+                    try:
+                        eval_result = await evaluator_instance.evaluate(
+                            matched_session["trajectory"], reference=reference
+                        )
+                    except Exception:
+                        evaluator_runs.labels(evaluator=str(code_ref), outcome="error").inc()
+                        logger.exception("Evaluator %s raised on case %s", code_ref, case_key)
+                        raise
 
                 evaluator_runs.labels(
                     evaluator=str(code_ref), outcome=eval_result.status.value.lower()
@@ -393,18 +437,17 @@ class EvaluationService:
                     judge_latency.labels(grader=str(grader)).observe(
                         (eval_result.duration_ms or 0) / 1000.0
                     )
-                case_scores.append(eval_result.score)
-                if is_required and eval_result.status == ResultStatus.FAILED:
-                    failed_required_cases.add(case_key)
-
                 # Persist evaluation result
                 result_id = uuid4()
                 res_record = {
                     "id": str(result_id),
                     "evaluation_run_id": str(run_id),
-                    "session_id": str(session_id),
+                    "session_id": session_id,
                     "evaluator_version_id": str(eval_ver_id),
-                    "dataset_case_id": str(case.get("id", uuid4())),
+                    "dataset_case_id": str(case["id"]),
+                    "case_key": case_key,
+                    "weight": weight,
+                    "is_required": is_required,
                     "score": eval_result.score,
                     "status": eval_result.status.value,
                     "duration_ms": eval_result.duration_ms,
@@ -412,23 +455,17 @@ class EvaluationService:
                     "evidence": [e.model_dump() for e in eval_result.evidence]
                 }
                 all_results.append(res_record)
-                _MEM_RESULTS.setdefault(str(run_id), []).append(res_record)
-
-                if db_manager.pg_pool and matched_session is None:
-                    logger.warning(
-                        f"Skipping DB persistence of result for case '{case_key}': "
-                        f"no tracing.sessions row exists to reference"
-                    )
-                elif db_manager.pg_pool:
-                    try:
-                        async with db_manager.pg_pool.acquire() as conn:
+                if db_manager.pg_pool:
+                    async with db_manager.pg_pool.acquire() as conn:
+                        async with conn.transaction():
                             await conn.execute("""
                                 INSERT INTO evaluation.evaluation_results (
                                     id, evaluation_run_id, session_id, evaluator_version_id,
                                     dataset_case_id, score, status, duration_ms, metadata
                                 ) VALUES ($1, $2, $3, $4, $5, $6,
                                           $7::evaluation.result_status, $8, $9::jsonb);
-                            """, result_id, run_id, UUID(str(session_id)), UUID(str(eval_ver_id)),
+                            """, result_id, run_id, UUID(session_id) if session_id else None,
+                            UUID(str(eval_ver_id)),
                             UUID(str(case.get("id"))) if case.get("id") else None,
                             eval_result.score, eval_result.status.value, eval_result.duration_ms,
                             eval_result.metadata)
@@ -442,25 +479,11 @@ class EvaluationService:
                                 """, uuid4(), result_id, ev_item.evidence_type.value, ev_item.span_id,
                                 ev_item.field_path, ev_item.expected_value,
                                 ev_item.actual_value, ev_item.message)
-                    except Exception as e:
-                        logger.error(f"Error persisting evaluation result: {e}")
 
-            avg_eval_score = sum(case_scores) / max(len(case_scores), 1)
-            evaluator_scores_weighted.append((avg_eval_score, weight))
-
-        # Compute overall composite weighted score: sum(w_i * S_i) / sum(w_i)
-        total_weight = sum(w for _, w in evaluator_scores_weighted)
-        overall_score = sum(s * w for s, w in evaluator_scores_weighted) / max(total_weight, 1.0)
-
-        # A required evaluator failing zeroes out that case's contribution.
-        if failed_required_cases and cases:
-            surviving = max(0, len(cases) - len(failed_required_cases))
-            overall_score = overall_score * (surviving / len(cases))
-            logger.info(
-                f"Run {run_id}: {len(failed_required_cases)} case(s) failed a required "
-                f"evaluator; composite score scaled to {overall_score:.4f}"
-            )
-        overall_score = round(overall_score, 4)
+        case_scores = collect_case_scores(all_results)
+        overall_score = round(sum(case_scores) / len(case_scores), 4) if case_scores else None
+        if not db_manager.pg_pool:
+            _MEM_RESULTS[str(run_id)] = all_results
 
         end_time = datetime.now(timezone.utc)
         evaluation_duration.observe((end_time - start_time).total_seconds())
@@ -477,28 +500,24 @@ class EvaluationService:
 
         # Mark run COMPLETED (Immutable once written per PRD §8)
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    await conn.execute("""
-                        UPDATE evaluation.evaluation_runs SET
-                            status = 'COMPLETED',
-                            overall_score = $1,
-                            started_at = $2,
-                            completed_at = $3
-                        WHERE id = $4;
-                    """, overall_score, start_time, end_time, run_id)
-            except Exception as e:
-                logger.error(f"Error updating run status: {e}")
-
-        # Update in-memory
-        run_record = _MEM_RUNS.get(str(run_id), {})
-        run_record.update({
-            "status": "COMPLETED",
-            "overall_score": overall_score,
-            "started_at": start_time.isoformat(),
-            "completed_at": end_time.isoformat()
-        })
-        _MEM_RUNS[str(run_id)] = run_record
+            async with db_manager.pg_pool.acquire() as conn:
+                await conn.execute("""
+                    UPDATE evaluation.evaluation_runs SET
+                        status = 'COMPLETED',
+                        overall_score = $1,
+                        started_at = $2,
+                        completed_at = $3
+                    WHERE id = $4;
+                """, overall_score, start_time, end_time, run_id)
+        else:
+            run_record = _MEM_RUNS.get(str(run_id), {})
+            run_record.update({
+                "status": "COMPLETED",
+                "overall_score": overall_score,
+                "started_at": start_time.isoformat(),
+                "completed_at": end_time.isoformat()
+            })
+            _MEM_RUNS[str(run_id)] = run_record
 
         # Auto-trigger regression analysis and report generation
         try:
@@ -510,56 +529,51 @@ class EvaluationService:
         # Regression analysis can set is_regression on the run, so return the
         # persisted row rather than the pre-analysis snapshot.
         refreshed = await self.get_run(str(run_id))
-        return refreshed or run_record
+        return refreshed or _MEM_RUNS.get(str(run_id), {})
 
     async def list_runs(self, project_id: Optional[UUID] = None, agent_version_id: Optional[UUID] = None) -> List[Dict[str, Any]]:
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    query = "SELECT * FROM evaluation.evaluation_runs WHERE 1=1"
-                    args = []
-                    idx = 1
-                    if project_id:
-                        query += f" AND project_id = ${idx}"
-                        args.append(project_id)
-                        idx += 1
-                    if agent_version_id:
-                        query += f" AND agent_version_id = ${idx}"
-                        args.append(agent_version_id)
-                        idx += 1
-                    query += " ORDER BY created_at DESC;"
-                    rows = await conn.fetch(query, *args)
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error querying runs: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                query = "SELECT * FROM evaluation.evaluation_runs WHERE 1=1"
+                args = []
+                idx = 1
+                if project_id:
+                    query += f" AND project_id = ${idx}"
+                    args.append(project_id)
+                    idx += 1
+                if agent_version_id:
+                    query += f" AND agent_version_id = ${idx}"
+                    args.append(agent_version_id)
+                    idx += 1
+                query += " ORDER BY created_at DESC;"
+                rows = await conn.fetch(query, *args)
+                return [dict(r) for r in rows]
 
         return list(_MEM_RUNS.values())
 
     async def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("SELECT * FROM evaluation.evaluation_runs WHERE id = $1;", UUID(run_id))
-                    if row:
-                        return dict(row)
-            except Exception as e:
-                logger.error(f"Error getting run: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT * FROM evaluation.evaluation_runs WHERE id = $1;", UUID(run_id))
+                return dict(row) if row else None
         return _MEM_RUNS.get(run_id)
 
     async def get_run_results(self, run_id: str) -> List[Dict[str, Any]]:
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    rows = await conn.fetch("""
-                        SELECT r.*, json_agg(e.*) FILTER (WHERE e.id IS NOT NULL) AS evidence
-                        FROM evaluation.evaluation_results r
-                        LEFT JOIN evaluation.evaluation_evidence e ON e.evaluation_result_id = r.id
-                        WHERE r.evaluation_run_id = $1
-                        GROUP BY r.id;
-                    """, UUID(run_id))
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error querying run results: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT r.*, re.weight, re.is_required, dc.case_key,
+                           json_agg(e.*) FILTER (WHERE e.id IS NOT NULL) AS evidence
+                    FROM evaluation.evaluation_results r
+                    JOIN evaluation.evaluation_run_evaluators re
+                      ON re.evaluation_run_id = r.evaluation_run_id
+                     AND re.evaluator_version_id = r.evaluator_version_id
+                    LEFT JOIN datasets.dataset_cases dc ON dc.id = r.dataset_case_id
+                    LEFT JOIN evaluation.evaluation_evidence e ON e.evaluation_result_id = r.id
+                    WHERE r.evaluation_run_id = $1
+                    GROUP BY r.id, re.weight, re.is_required, dc.case_key;
+                """, UUID(run_id))
+                return [dict(r) for r in rows]
 
         return _MEM_RESULTS.get(run_id, [])
 

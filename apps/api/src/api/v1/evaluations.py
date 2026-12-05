@@ -47,7 +47,15 @@ class TriggerEvaluationRunRequest(BaseModel):
     name: Optional[str] = None
     trigger: str = "MANUAL"
     run_type: str = "CANDIDATE"  # BASELINE | CANDIDATE | PRODUCTION | BENCHMARK
+    baseline_run_id: Optional[UUID] = None
     evaluators: List[EvaluatorRunConfig]
+
+
+@router.get("/evaluators")
+async def list_evaluators(project_id: Optional[UUID] = Query(None)):
+    """Lists evaluators and their versions for a project."""
+    evaluators = await evaluation_service.list_evaluators(project_id=project_id)
+    return {"evaluators": evaluators, "count": len(evaluators)}
 
 
 @router.post("/evaluators", dependencies=[Depends(require_engineer)])
@@ -91,7 +99,8 @@ async def trigger_evaluation_run(req: TriggerEvaluationRunRequest):
         evaluator_configs=eval_configs,
         name=req.name,
         trigger=req.trigger,
-        run_type=req.run_type
+        run_type=req.run_type,
+        baseline_run_id=req.baseline_run_id,
     )
     return run
 

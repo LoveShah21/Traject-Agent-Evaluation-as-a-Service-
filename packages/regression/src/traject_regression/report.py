@@ -9,7 +9,7 @@ from traject_regression.spc import SPCMetrics
 
 class EvaluationReportOutput(BaseModel):
     evaluation_run_id: str
-    overall_score: float
+    overall_score: Optional[float]
     is_regression: bool
     severity: str
     spc_metrics: SPCMetrics
@@ -28,11 +28,22 @@ def generate_evaluation_report(
     """Generates comprehensive structured JSON and formatted Markdown evaluation report."""
     run_id = str(run.get("id"))
     run_name = run.get("name", "Evaluation Run")
-    overall_score = float(run.get("overall_score") or 0.0)
-    baseline_score = float(baseline_run.get("overall_score") or 0.0) if baseline_run else None
-    delta = round(overall_score - baseline_score, 4) if baseline_score is not None else 0.0
+    overall_score = float(run["overall_score"]) if run.get("overall_score") is not None else None
+    baseline_score = (
+        float(baseline_run["overall_score"])
+        if baseline_run and baseline_run.get("overall_score") is not None else None
+    )
+    delta = (
+        round(overall_score - baseline_score, 4)
+        if overall_score is not None and baseline_score is not None else None
+    )
+    score_label = f"{overall_score:.4f}" if overall_score is not None else "N/A"
+    baseline_label = f"{baseline_score:.4f}" if baseline_score is not None else "N/A"
+    skipped = [result for result in results if result.get("status") == "SKIPPED"]
 
-    is_regression = spc_metrics.is_out_of_control or (baseline_score is not None and delta <= -0.05)
+    is_regression = overall_score is not None and (
+        spc_metrics.is_out_of_control or (delta is not None and delta <= -0.05)
+    )
     severity = spc_metrics.severity if is_regression else "INFO"
 
     # 1. Build Summary JSON
@@ -47,6 +58,7 @@ def generate_evaluation_report(
         "spc": spc_metrics.model_dump(),
         "rca": rca_result.model_dump(),
         "total_results": len(results),
+        "skipped_results_count": len(skipped),
         "failing_results_count": len(rca_result.failing_cases),
         "generated_at": datetime.now(timezone.utc).isoformat()
     }
@@ -60,7 +72,7 @@ def generate_evaluation_report(
         "",
         f"**Run ID**: `{run_id}`  ",
         f"**Result**: {status_emoji} | {sev_badge}  ",
-        f"**Composite Score**: `{overall_score:.4f}`" + (f" (Baseline: `{baseline_score:.4f}`, Delta: `{delta:+.4f}`)" if baseline_score is not None else ""),
+        f"**Composite Score**: `{score_label}`" + (f" (Baseline: `{baseline_label}`, Delta: `{delta:+.4f}`)" if delta is not None else ""),
         "",
         "---",
         "",
@@ -68,9 +80,9 @@ def generate_evaluation_report(
         "",
         "| Metric | Current Run | Baseline | Control Limits (SPC) |",
         "| :--- | :--- | :--- | :--- |",
-        f"| **Overall Score** | **{overall_score:.4f}** | {f'{baseline_score:.4f}' if baseline_score else 'N/A'} | LCL: `{spc_metrics.lcl:.4f}` / UCL: `{spc_metrics.ucl:.4f}` |",
+        f"| **Overall Score** | **{score_label}** | {baseline_label} | LCL: `{spc_metrics.lcl:.4f}` / UCL: `{spc_metrics.ucl:.4f}` |",
         f"| **Mean** | `{spc_metrics.mean:.4f}` | - | StdDev: `{spc_metrics.std_dev:.4f}` |",
-        f"| **Total Cases** | `{len(results)}` | - | Failures: `{len(rca_result.failing_cases)}` |",
+        f"| **Results** | `{len(results)}` | - | Failures: `{len(rca_result.failing_cases)}`, skipped: `{len(skipped)}` |",
         "",
     ]
 
@@ -120,13 +132,17 @@ def generate_evaluation_report(
         "| :--- | :--- | :--- | :--- | :--- |",
     ])
 
-    for r in results[:20]:  # Up to top 20
-        c_id = str(r.get("dataset_case_id") or r.get("session_id", "N/A"))[:12]
-        r_score = float(r.get("score", 0.0))
+    scored_preview = [result for result in results if result.get("status") != "SKIPPED"][:20]
+    for r in scored_preview + skipped:
+        c_id = str(r.get("case_key") or r.get("dataset_case_id") or r.get("session_id") or "N/A")
+        c_id = c_id.replace("|", r"\|")
+        r_score = f"{float(r['score']):.4f}" if r.get("score") is not None else "N/A"
         r_status = r.get("status", "PASSED")
         dur = f"{r.get('duration_ms', 0)}ms"
         ev_count = len(r.get("evidence", []) or [])
-        md_lines.append(f"| `{c_id}` | `{r_score:.4f}` | `{r_status}` | {dur} | {ev_count} diffs |")
+        reason = (r.get("metadata") or {}).get("reason")
+        details = "No matching session" if reason == "no_matching_session" else f"{ev_count} diffs"
+        md_lines.append(f"| `{c_id}` | `{r_score}` | `{r_status}` | {dur} | {details} |")
 
     report_md = "\n".join(md_lines)
 

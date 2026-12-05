@@ -15,6 +15,7 @@ class EvidenceType(str, Enum):
     EXTRA_RETRIES = "extra_retries"
     RUBRIC_MISMATCH = "rubric_mismatch"
     SCHEMA_VIOLATION = "schema_violation"
+    LOW_CONFIDENCE = "low_confidence"
 
 
 class StructuredEvidence(BaseModel):

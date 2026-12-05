@@ -64,6 +64,8 @@ def analyze_root_cause(
 
     for res in current_results:
         status = res.get("status")
+        if status == "SKIPPED" or res.get("score") is None:
+            continue
         score = float(res.get("score", 1.0))
         if status == "FAILED" or score < 0.7:
             total_failures += 1

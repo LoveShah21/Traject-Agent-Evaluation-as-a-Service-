@@ -26,7 +26,7 @@ _MEM_SPANS: Dict[str, List[Dict[str, Any]]] = {}
 
 class TraceService:
     async def ingest_otlp_payload(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Ingests an OTLP trace payload, enqueues to Redis Stream, and processes spans."""
+        """Processes or enqueues an OTLP payload according to INGEST_MODE."""
         flat_spans = parse_otlp_resource_spans(payload)
         if not flat_spans:
             return {
@@ -43,19 +43,20 @@ class TraceService:
         traces_ingested.labels(project_id=str(project_label)).inc(len(trace_ids))
         spans_ingested.labels(project_id=str(project_label)).inc(len(flat_spans))
 
-        # 1. Enqueue to Redis Stream if available
-        if db_manager.redis_client:
-            try:
-                await db_manager.redis_client.xadd(
-                    settings.REDIS_STREAM_KEY,
-                    {"payload": json.dumps(payload, default=str)},
-                    maxlen=10000
-                )
-            except Exception as e:
-                ingestion_errors.labels(stage="enqueue").inc()
-                logger.warning(f"Failed to enqueue to Redis stream: {e}")
+        if settings.INGEST_MODE.lower() == "queued":
+            if not db_manager.redis_client:
+                raise RuntimeError("Redis client is not configured for queued ingestion")
+            await db_manager.redis_client.xadd(
+                settings.REDIS_STREAM_KEY,
+                {"payload": json.dumps(payload)},
+            )
+            return {
+                "status": "QUEUED",
+                "span_count": len(flat_spans),
+                "trace_ids": trace_ids,
+                "queued_at": datetime.now(timezone.utc).isoformat()
+            }
 
-        # 2. Process and store spans into ClickHouse and PostgreSQL
         await self.process_and_store_spans(flat_spans)
 
         return {
@@ -110,16 +111,12 @@ class TraceService:
     ) -> List[Dict[str, Any]]:
         """Returns every span stored for a trace, falling back to the current batch."""
         if db_manager.ch_client:
-            try:
-                res = db_manager.ch_client.query(
-                    "SELECT * FROM spans WHERE trace_id = %(tid)s ORDER BY start_time ASC",
-                    parameters={"tid": trace_id},
-                )
-                rows = self._dedupe_spans(res.named_results())
-                if rows:
-                    return rows
-            except Exception as e:
-                logger.warning(f"Could not re-read spans for trace {trace_id}: {e}")
+            res = db_manager.ch_client.query(
+                "SELECT * FROM spans WHERE trace_id = %(tid)s ORDER BY start_time ASC",
+                parameters={"tid": trace_id},
+            )
+            rows = self._dedupe_spans(res.named_results())
+            return rows if rows else batch_spans
 
         stored = _MEM_SPANS.get(trace_id)
         return self._dedupe_spans(stored) if stored else batch_spans
@@ -159,16 +156,14 @@ class TraceService:
                     continue
 
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    existing = await conn.fetchval(
-                        "SELECT id FROM tracing.sessions WHERE trace_id = $1 ORDER BY created_at ASC LIMIT 1;",
-                        trace_id,
-                    )
-                    if existing:
-                        return existing
-            except Exception as e:
-                logger.warning(f"Could not look up existing session for trace {trace_id}: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                existing = await conn.fetchval(
+                    "SELECT id FROM tracing.sessions WHERE trace_id = $1 ORDER BY created_at ASC LIMIT 1;",
+                    trace_id,
+                )
+                if existing:
+                    return existing
+            return uuid4()
 
         for existing_id, sess in _MEM_SESSIONS.items():
             if sess.get("trace_id") == trace_id:
@@ -223,14 +218,13 @@ class TraceService:
                 ]
                 db_manager.ch_client.insert("spans", rows_to_insert, column_names=column_names)
                 logger.info(f"Inserted {len(rows_to_insert)} spans into ClickHouse")
-            except Exception as e:
+            except Exception:
                 ingestion_errors.labels(stage="clickhouse_insert").inc()
-                logger.error(f"Error inserting spans into ClickHouse: {e}")
-
-        # In-memory store fallback
-        for span in flat_spans:
-            tid = span["trace_id"]
-            _MEM_SPANS.setdefault(tid, []).append(span)
+                raise
+        else:
+            for span in flat_spans:
+                tid = span["trace_id"]
+                _MEM_SPANS.setdefault(tid, []).append(span)
 
         # 2. Process each trace in PostgreSQL
         for trace_id, batch_spans in spans_by_trace.items():
@@ -294,45 +288,44 @@ class TraceService:
                             await conn.execute("""
                                 UPDATE tracing.traces SET session_id = $1 WHERE trace_id = $2;
                             """, session_id, trace_id)
-                except Exception as e:
+                except Exception:
                     ingestion_errors.labels(stage="postgres_persist").inc()
-                    logger.error(f"Error persisting trace/session to PostgreSQL: {e}")
+                    raise
 
-            logger.info(
-                "Trace normalized",
-                extra={
+                logger.info(
+                    "Trace normalized",
+                    extra={
+                        "project_id": str(project_id),
+                        "agent_version_id": str(agent_version_id),
+                        "trace_id": trace_id,
+                        "session_id": str(session_id),
+                        "span_count": len(trace_spans),
+                    },
+                )
+            else:
+                _MEM_TRACES[trace_id] = {
+                    "id": str(uuid4()),
+                    "trace_id": trace_id,
                     "project_id": str(project_id),
                     "agent_version_id": str(agent_version_id),
-                    "trace_id": trace_id,
                     "session_id": str(session_id),
+                    "start_time": start_time.isoformat(),
+                    "end_time": end_time.isoformat(),
+                    "status": "NORMALIZED",
                     "span_count": len(trace_spans),
-                },
-            )
-
-            # Memory fallback record
-            _MEM_TRACES[trace_id] = {
-                "id": str(uuid4()),
-                "trace_id": trace_id,
-                "project_id": str(project_id),
-                "agent_version_id": str(agent_version_id),
-                "session_id": str(session_id),
-                "start_time": start_time.isoformat(),
-                "end_time": end_time.isoformat(),
-                "status": "NORMALIZED",
-                "span_count": len(trace_spans),
-                "is_complete": trajectory.is_complete
-            }
-            _MEM_SESSIONS[str(session_id)] = {
-                "id": str(session_id),
-                "project_id": str(project_id),
-                "trace_id": trace_id,
-                "agent_version_id": str(agent_version_id),
-                "trajectory_hash": trajectory.trajectory_hash,
-                "status": "READY",
-                "started_at": start_time.isoformat(),
-                "ended_at": end_time.isoformat(),
-                "trajectory": trajectory.model_dump(mode="json")
-            }
+                    "is_complete": trajectory.is_complete
+                }
+                _MEM_SESSIONS[str(session_id)] = {
+                    "id": str(session_id),
+                    "project_id": str(project_id),
+                    "trace_id": trace_id,
+                    "agent_version_id": str(agent_version_id),
+                    "trajectory_hash": trajectory.trajectory_hash,
+                    "status": "READY",
+                    "started_at": start_time.isoformat(),
+                    "ended_at": end_time.isoformat(),
+                    "trajectory": trajectory.model_dump(mode="json")
+                }
 
     async def list_traces(
         self,
@@ -343,25 +336,22 @@ class TraceService:
     ) -> List[Dict[str, Any]]:
         """Lists traces matching filters."""
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    query = "SELECT * FROM tracing.traces WHERE 1=1"
-                    args = []
-                    idx = 1
-                    if project_id:
-                        query += f" AND project_id = ${idx}"
-                        args.append(project_id)
-                        idx += 1
-                    if agent_version_id:
-                        query += f" AND agent_version_id = ${idx}"
-                        args.append(agent_version_id)
-                        idx += 1
-                    query += f" ORDER BY created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
-                    args.extend([limit, offset])
-                    rows = await conn.fetch(query, *args)
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error querying traces: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                query = "SELECT * FROM tracing.traces WHERE 1=1"
+                args = []
+                idx = 1
+                if project_id:
+                    query += f" AND project_id = ${idx}"
+                    args.append(project_id)
+                    idx += 1
+                if agent_version_id:
+                    query += f" AND agent_version_id = ${idx}"
+                    args.append(agent_version_id)
+                    idx += 1
+                query += f" ORDER BY created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
+                args.extend([limit, offset])
+                rows = await conn.fetch(query, *args)
+                return [dict(r) for r in rows]
         res = list(_MEM_TRACES.values())
         if project_id:
             res = [r for r in res if r.get("project_id") == str(project_id)]
@@ -373,15 +363,11 @@ class TraceService:
         """Gets trace metadata and raw spans."""
         trace_meta = None
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("SELECT * FROM tracing.traces WHERE trace_id = $1;", trace_id)
-                    if row:
-                        trace_meta = dict(row)
-            except Exception as e:
-                logger.error(f"Error fetching trace {trace_id}: {e}")
-
-        if not trace_meta:
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT * FROM tracing.traces WHERE trace_id = $1;", trace_id)
+                if row:
+                    trace_meta = dict(row)
+        else:
             trace_meta = _MEM_TRACES.get(trace_id)
 
         if not trace_meta:
@@ -390,16 +376,13 @@ class TraceService:
         # Fetch ClickHouse spans
         spans = []
         if db_manager.ch_client:
-            try:
-                res = db_manager.ch_client.query(
-                    f"SELECT * FROM spans WHERE trace_id = '{trace_id}' ORDER BY timestamp ASC;"
-                )
-                for row in res.named_results():
-                    spans.append(row)
-            except Exception as e:
-                logger.warning(f"Error querying spans from ClickHouse: {e}")
-
-        if not spans:
+            res = db_manager.ch_client.query(
+                "SELECT * FROM spans WHERE trace_id = %(tid)s ORDER BY timestamp ASC",
+                parameters={"tid": trace_id},
+            )
+            for row in res.named_results():
+                spans.append(row)
+        else:
             spans = _MEM_SPANS.get(trace_id, [])
 
         return {
@@ -417,25 +400,22 @@ class TraceService:
     ) -> List[Dict[str, Any]]:
         """Lists sessions from PostgreSQL."""
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    query = "SELECT * FROM tracing.sessions WHERE 1=1"
-                    args = []
-                    idx = 1
-                    if project_id:
-                        query += f" AND project_id = ${idx}"
-                        args.append(project_id)
-                        idx += 1
-                    if agent_version_id:
-                        query += f" AND agent_version_id = ${idx}"
-                        args.append(agent_version_id)
-                        idx += 1
-                    query += f" ORDER BY created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
-                    args.extend([limit, offset])
-                    rows = await conn.fetch(query, *args)
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error querying sessions: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                query = "SELECT * FROM tracing.sessions WHERE 1=1"
+                args = []
+                idx = 1
+                if project_id:
+                    query += f" AND project_id = ${idx}"
+                    args.append(project_id)
+                    idx += 1
+                if agent_version_id:
+                    query += f" AND agent_version_id = ${idx}"
+                    args.append(agent_version_id)
+                    idx += 1
+                query += f" ORDER BY created_at DESC LIMIT ${idx} OFFSET ${idx+1};"
+                args.extend([limit, offset])
+                rows = await conn.fetch(query, *args)
+                return [dict(r) for r in rows]
         res = list(_MEM_SESSIONS.values())
         if project_id:
             res = [r for r in res if r.get("project_id") == str(project_id)]
@@ -447,15 +427,11 @@ class TraceService:
         """Fetches session metadata, trace metadata, and reconstructed trajectory."""
         session_meta = None
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("SELECT * FROM tracing.sessions WHERE id = $1;", UUID(session_id))
-                    if row:
-                        session_meta = dict(row)
-            except Exception as e:
-                logger.error(f"Error fetching session {session_id}: {e}")
-
-        if not session_meta:
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT * FROM tracing.sessions WHERE id = $1;", UUID(session_id))
+                if row:
+                    session_meta = dict(row)
+        else:
             session_meta = _MEM_SESSIONS.get(session_id)
 
         if not session_meta:

@@ -72,7 +72,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Lint
         run: npm run lint
@@ -88,6 +88,8 @@ jobs:
     name: Integration tests (live stack)
     runs-on: ubuntu-latest
     needs: [lint, unit-tests]
+    env:
+      COMPOSE_PROJECT_NAME: traject-ci
     steps:
       - uses: actions/checkout@v4
 
@@ -132,7 +134,7 @@ jobs:
           docker run --rm \
             --name traject-integration-tests \
             --hostname traject-integration-tests \
-            --network "$(basename "$PWD")_default" \
+            --network "${COMPOSE_PROJECT_NAME}_default" \
             -v "$PWD:/src" -w /src \
             -e TRAJECT_API_URL=http://api:8000 \
             -e TRAJECT_POSTGRES_DSN=postgresql://traject:traject_secret@postgres:5432/traject \

@@ -17,6 +17,7 @@ from api.core.database import db_manager
 from api.core.metrics import regression_count
 from api.services.evaluation_service import evaluation_service
 from api.services.notification_service import notification_service
+from api.services.project_service import project_service
 from api.services.storage_service import storage_service
 
 logger = logging.getLogger("traject.services.regression")
@@ -66,7 +67,7 @@ class RegressionService:
         if not run:
             raise ValueError(f"Run {run_id} not found")
 
-        current_score = float(run.get("overall_score") or 0.0)
+        current_score = float(run["overall_score"]) if run.get("overall_score") is not None else None
         project_id = run.get("project_id")
 
         # 1. Fetch historical completed runs for this project/dataset.
@@ -78,19 +79,37 @@ class RegressionService:
         past_runs = [
             r for r in all_runs
             if str(r.get("id")) != str(run_id)
+            and str(r.get("project_id")) == str(project_id)
+            and str(r.get("dataset_version_id")) == str(run.get("dataset_version_id"))
             and str(r.get("status")) == "COMPLETED"
             and r.get("overall_score") is not None
+            and str(r.get("completed_at") or r.get("created_at"))
+            <= str(run.get("completed_at") or run.get("created_at"))
         ]
 
         # Sort chronologically
-        past_runs.sort(key=lambda r: str(r.get("created_at", "")))
+        past_runs.sort(key=lambda r: str(r.get("completed_at") or r.get("created_at")))
         history_scores = [float(r["overall_score"]) for r in past_runs]
 
-        baseline_run = past_runs[-1] if past_runs else None
+        baseline_run = None
+        if run.get("baseline_run_id"):
+            explicit_baseline = await evaluation_service.get_run(str(run["baseline_run_id"]))
+            if (
+                explicit_baseline
+                and str(explicit_baseline.get("id")) != str(run_id)
+                and str(explicit_baseline.get("status")) == "COMPLETED"
+                and explicit_baseline.get("overall_score") is not None
+            ):
+                baseline_run = explicit_baseline
+        if baseline_run is None and past_runs:
+            baseline_run = past_runs[-1]
         baseline_score = float(baseline_run["overall_score"]) if baseline_run else None
 
         # 2. Compute SPC metrics
-        spc_metrics = evaluate_spc_rules(current_score, history_scores)
+        spc_metrics = evaluate_spc_rules(
+            current_score if current_score is not None else 0.0,
+            history_scores if current_score is not None else [],
+        )
 
         # 3. Fetch granular results for current run
         results = await evaluation_service.get_run_results(str(run_id))
@@ -99,15 +118,13 @@ class RegressionService:
         # (SYSTEM_DESIGN §12: bootstrap confidence intervals, pass-rate
         # comparison, and both statistical and practical significance).
         candidate_case_scores = collect_case_scores(results)
-        baseline_case_scores: List[float] = []
-        if baseline_run:
-            baseline_results = await evaluation_service.get_run_results(
-                str(baseline_run["id"])
-            )
-            baseline_case_scores = collect_case_scores(baseline_results)
+        baseline_results = (
+            await evaluation_service.get_run_results(str(baseline_run["id"]))
+            if baseline_run else []
+        )
         comparison = compare_runs(
-            baseline_scores=baseline_case_scores or ([baseline_score] if baseline_score is not None else []),
-            candidate_scores=candidate_case_scores or [current_score],
+            baseline_scores=collect_case_scores(baseline_results),
+            candidate_scores=candidate_case_scores,
             metric_name=METRIC_NAME,
         )
 
@@ -115,7 +132,13 @@ class RegressionService:
         rca_result = analyze_root_cause(
             current_run=run,
             baseline_run=baseline_run,
-            current_results=results
+            current_results=results,
+            baseline_results=baseline_results,
+            agent_version_current=await project_service.get_agent_version(run["agent_version_id"]),
+            agent_version_baseline=(
+                await project_service.get_agent_version(baseline_run["agent_version_id"])
+                if baseline_run else None
+            ),
         )
 
         # 5. Generate Markdown and JSON Evaluation Report
@@ -129,7 +152,7 @@ class RegressionService:
 
         # 6. If Regression Detected, persist regression event
         if report_output.is_regression:
-            delta = round(current_score - (baseline_score or current_score), 4)
+            delta = round(current_score - baseline_score, 4) if baseline_score is not None else 0.0
             relative_delta = (
                 round(delta / baseline_score, 4)
                 if baseline_score not in (None, 0)
@@ -191,7 +214,34 @@ class RegressionService:
                 "acknowledged": False,
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
-            _MEM_REGRESSION_EVENTS[str(event_id)] = event_record
+            if db_manager.pg_pool:
+                async with db_manager.pg_pool.acquire() as conn:
+                    await conn.execute("""
+                        INSERT INTO regression.regression_events (
+                            id, project_id, evaluation_run_id, baseline_run_id,
+                            regression_type, severity, baseline_score, current_score,
+                            score_delta, root_cause_analysis,
+                            metric_name, absolute_delta, relative_delta,
+                            effect_size, p_value,
+                            confidence_lower, confidence_upper, detection_method, message
+                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
+                                  $11, $12, $13, $14, $15, $16, $17, $18, $19);
+                    """, event_id, UUID(str(project_id)), run_id,
+                    UUID(str(baseline_run["id"])) if baseline_run else None,
+                    "SCORE_DROP", severity, baseline_score, current_score,
+                    delta, rca_result.model_dump(),
+                    METRIC_NAME, delta, relative_delta,
+                    event_record["effect_size"], event_record["p_value"],
+                    event_record["confidence_lower"], event_record["confidence_upper"],
+                    detection_method, message)
+
+                    # Mark evaluation_runs.is_regression = true
+                    await conn.execute("""
+                        UPDATE evaluation.evaluation_runs SET is_regression = true WHERE id = $1;
+                    """, run_id)
+            else:
+                _MEM_REGRESSION_EVENTS[str(event_id)] = event_record
+
             regression_count.labels(severity=severity).inc()
             logger.warning(
                 "Regression detected",
@@ -204,35 +254,6 @@ class RegressionService:
                     "detection_method": detection_method,
                 },
             )
-
-            if db_manager.pg_pool:
-                try:
-                    async with db_manager.pg_pool.acquire() as conn:
-                        await conn.execute("""
-                            INSERT INTO regression.regression_events (
-                                id, project_id, evaluation_run_id, baseline_run_id,
-                                regression_type, severity, baseline_score, current_score,
-                                score_delta, root_cause_analysis,
-                                metric_name, absolute_delta, relative_delta,
-                                effect_size, p_value,
-                                confidence_lower, confidence_upper, detection_method, message
-                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
-                                      $11, $12, $13, $14, $15, $16, $17, $18, $19);
-                        """, event_id, UUID(str(project_id)), run_id,
-                        UUID(str(baseline_run["id"])) if baseline_run else None,
-                        "SCORE_DROP", severity, baseline_score, current_score,
-                        delta, rca_result.model_dump(),
-                        METRIC_NAME, delta, relative_delta,
-                        event_record["effect_size"], event_record["p_value"],
-                        event_record["confidence_lower"], event_record["confidence_upper"],
-                        detection_method, message)
-
-                        # Mark evaluation_runs.is_regression = true
-                        await conn.execute("""
-                            UPDATE evaluation.evaluation_runs SET is_regression = true WHERE id = $1;
-                        """, run_id)
-                except Exception as e:
-                    logger.error(f"Error saving regression event to DB: {e}")
 
             # FR-16: Dispatch outbound webhook/Slack notifications
             try:
@@ -285,24 +306,21 @@ class RegressionService:
                 "generated_at": datetime.now(timezone.utc).isoformat(),
             })
 
-        _MEM_EVALUATION_REPORTS[str(run_id)] = written
-
         if db_manager.pg_pool and written:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    for row in written:
-                        await conn.execute("""
-                            INSERT INTO regression.evaluation_reports (
-                                id, evaluation_run_id, report_type, storage_key, format
-                            ) VALUES ($1, $2, $3, $4, $5)
-                            ON CONFLICT (evaluation_run_id, format) DO UPDATE SET
-                                report_type = EXCLUDED.report_type,
-                                storage_key = EXCLUDED.storage_key,
-                                generated_at = now();
-                        """, UUID(row["id"]), run_id, row["report_type"],
-                        row["storage_key"], row["format"])
-            except Exception as e:
-                logger.error(f"Error saving evaluation report pointers to DB: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                for row in written:
+                    await conn.execute("""
+                        INSERT INTO regression.evaluation_reports (
+                            id, evaluation_run_id, report_type, storage_key, format
+                        ) VALUES ($1, $2, $3, $4, $5)
+                        ON CONFLICT (evaluation_run_id, format) DO UPDATE SET
+                            report_type = EXCLUDED.report_type,
+                            storage_key = EXCLUDED.storage_key,
+                            generated_at = now();
+                    """, UUID(row["id"]), run_id, row["report_type"],
+                    row["storage_key"], row["format"])
+        elif written:
+            _MEM_EVALUATION_REPORTS[str(run_id)] = written
 
         return written
 
@@ -314,28 +332,25 @@ class RegressionService:
     ) -> List[Dict[str, Any]]:
         """Lists regression alerts."""
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    query = "SELECT * FROM regression.regression_events WHERE 1=1"
-                    args = []
-                    idx = 1
-                    if project_id:
-                        query += f" AND project_id = ${idx}"
-                        args.append(project_id)
-                        idx += 1
-                    if severity:
-                        query += f" AND severity = ${idx}"
-                        args.append(severity.upper())
-                        idx += 1
-                    if acknowledged is not None:
-                        query += f" AND acknowledged = ${idx}"
-                        args.append(acknowledged)
-                        idx += 1
-                    query += " ORDER BY created_at DESC;"
-                    rows = await conn.fetch(query, *args)
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error listing regressions: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                query = "SELECT * FROM regression.regression_events WHERE 1=1"
+                args = []
+                idx = 1
+                if project_id:
+                    query += f" AND project_id = ${idx}"
+                    args.append(project_id)
+                    idx += 1
+                if severity:
+                    query += f" AND severity = ${idx}"
+                    args.append(severity.upper())
+                    idx += 1
+                if acknowledged is not None:
+                    query += f" AND acknowledged = ${idx}"
+                    args.append(acknowledged)
+                    idx += 1
+                query += " ORDER BY created_at DESC;"
+                rows = await conn.fetch(query, *args)
+                return [dict(r) for r in rows]
 
         results = list(_MEM_REGRESSION_EVENTS.values())
         if project_id:
@@ -350,20 +365,16 @@ class RegressionService:
         """Acknowledges a regression event."""
         now = datetime.now(timezone.utc)
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        UPDATE regression.regression_events SET
-                            acknowledged = true,
-                            acknowledged_by = $1,
-                            acknowledged_at = $2
-                        WHERE id = $3
-                        RETURNING *;
-                    """, acknowledged_by, now, UUID(event_id))
-                    if row:
-                        return dict(row)
-            except Exception as e:
-                logger.error(f"Error acknowledging regression event: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    UPDATE regression.regression_events SET
+                        acknowledged = true,
+                        acknowledged_by = $1,
+                        acknowledged_at = $2
+                    WHERE id = $3
+                    RETURNING *;
+                """, acknowledged_by, now, UUID(event_id))
+                return dict(row) if row else None
 
         event = _MEM_REGRESSION_EVENTS.get(event_id)
         if event:
@@ -376,18 +387,14 @@ class RegressionService:
         """Retrieves a run's report: pointer rows from Postgres, bodies from object storage."""
         pointers: List[Dict[str, Any]] = []
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    rows = await conn.fetch("""
-                        SELECT * FROM regression.evaluation_reports
-                        WHERE evaluation_run_id = $1
-                        ORDER BY format;
-                    """, UUID(run_id))
-                    pointers = [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error fetching evaluation report: {e}")
-
-        if not pointers:
+            async with db_manager.pg_pool.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT * FROM regression.evaluation_reports
+                    WHERE evaluation_run_id = $1
+                    ORDER BY format;
+                """, UUID(run_id))
+                pointers = [dict(r) for r in rows]
+        else:
             pointers = _MEM_EVALUATION_REPORTS.get(run_id) or []
 
         if not pointers:

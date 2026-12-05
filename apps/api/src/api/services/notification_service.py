@@ -22,18 +22,15 @@ class NotificationService:
     async def get_active_webhooks(self, project_id: UUID) -> List[Dict[str, Any]]:
         """Returns all active alert_webhooks for a project."""
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    rows = await conn.fetch(
-                        """
-                        SELECT * FROM regression.alert_webhooks
-                        WHERE project_id = $1 AND is_active = true;
-                        """,
-                        project_id,
-                    )
-                    return [dict(r) for r in rows]
-            except Exception as e:
-                logger.error(f"Error fetching webhooks for project {project_id}: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT * FROM regression.alert_webhooks
+                    WHERE project_id = $1 AND is_active = true;
+                    """,
+                    project_id,
+                )
+                return [dict(r) for r in rows]
         return []
 
     async def register_webhook(
@@ -54,22 +51,19 @@ class NotificationService:
             "is_active": True,
         }
         if db_manager.pg_pool:
-            try:
-                async with db_manager.pg_pool.acquire() as conn:
-                    await conn.execute(
-                        """
-                        INSERT INTO regression.alert_webhooks
-                            (id, project_id, kind, target_url, min_severity, is_active)
-                        VALUES ($1, $2, $3::regression.webhook_kind, $4, $5::regression.severity, true);
-                        """,
-                        webhook_id,
-                        project_id,
-                        kind.upper(),
-                        target_url,
-                        min_severity.upper(),
-                    )
-            except Exception as e:
-                logger.error(f"Error registering webhook: {e}")
+            async with db_manager.pg_pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO regression.alert_webhooks
+                        (id, project_id, kind, target_url, min_severity, is_active)
+                    VALUES ($1, $2, $3::regression.webhook_kind, $4, $5::regression.severity, true);
+                    """,
+                    webhook_id,
+                    project_id,
+                    kind.upper(),
+                    target_url,
+                    min_severity.upper(),
+                )
         return record
 
     async def dispatch_regression_alert(

@@ -211,3 +211,79 @@ def test_compose_defines_an_object_store_and_wires_it_into_the_api():
     api_env = compose["services"]["api"]["environment"]
     assert api_env["OBJECT_STORAGE_ENDPOINT"].startswith("http://minio:")
     assert api_env["OBJECT_STORAGE_BUCKET"]
+
+
+def test_evidence_type_includes_low_confidence():
+    from traject_schemas.evidence import EvidenceType
+
+    assert EvidenceType.LOW_CONFIDENCE.value == "low_confidence"
+
+
+@pytest.mark.asyncio
+async def test_project_service_get_agent_version():
+    from api.services.project_service import project_service
+
+    ver = await project_service.get_agent_version(project_service.DEFAULT_AGENT_VERSION_ID)
+    assert ver is not None
+    assert ver["version"] == "v1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_get_evaluators_returns_builtin_evaluators():
+    from api.main import app
+    from api.services.project_service import project_service
+    from httpx import ASGITransport, AsyncClient
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get(f"/api/v1/evaluators?project_id={project_service.DEFAULT_PROJECT_ID}")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["count"] >= 5
+        names = {e["name"] for e in data["evaluators"]}
+        assert "Trajectory Matcher" in names
+        assert "LLM Judge" in names
+        assert all(len(e.get("versions", [])) >= 1 for e in data["evaluators"])
+
+
+@pytest.mark.asyncio
+async def test_ingest_mode_queued_enqueues_without_inline_processing(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from api.config import settings
+    from api.core.database import db_manager
+    from api.services.trace_service import trace_service
+
+    fake_redis = AsyncMock()
+    monkeypatch.setattr(settings, "INGEST_MODE", "queued")
+    monkeypatch.setattr(db_manager, "redis_client", fake_redis)
+    inline_spy = AsyncMock()
+    monkeypatch.setattr(trace_service, "process_and_store_spans", inline_spy)
+
+    payload = {
+        "spans": [
+            {
+                "trace_id": "t_queued_1",
+                "span_id": "s_queued_1",
+                "name": "agent.session",
+                "timestamp": "2026-08-29T12:00:00Z",
+            }
+        ]
+    }
+    res = await trace_service.ingest_otlp_payload(payload)
+    assert res["status"] == "QUEUED"
+    fake_redis.xadd.assert_awaited_once()
+    inline_spy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_db_configured_fails_loudly_instead_of_in_memory_fallback(monkeypatch):
+    from api.core.database import db_manager
+    from api.services.project_service import project_service
+
+    class BrokenPool:
+        def acquire(self):
+            raise RuntimeError("database connection lost")
+
+    monkeypatch.setattr(db_manager, "pg_pool", BrokenPool())
+    with pytest.raises(RuntimeError, match="database connection lost"):
+        await project_service.get_projects()

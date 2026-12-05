@@ -258,14 +258,29 @@ def compare_runs(
 
 
 def collect_case_scores(results: List[dict]) -> List[float]:
-    """Extracts the per-case scores from a run's evaluation_results rows."""
-    scores: List[float] = []
-    for result in results or []:
+    """Calculates one weighted composite for each scored dataset case."""
+    totals: dict = {}
+    required_failures = set()
+    for idx, result in enumerate(results):
+        if result.get("status") == "SKIPPED":
+            continue
+        case_id = result.get("dataset_case_id") or result.get("session_id") or idx
+        if result.get("is_required") and result.get("status") in {"FAILED", "ERROR"}:
+            required_failures.add(case_id)
         raw = result.get("score")
         if raw is None:
             continue
         try:
-            scores.append(float(raw))
+            score = float(raw)
+            weight = float(result.get("weight", 1.0))
         except (TypeError, ValueError):
             continue
-    return scores
+        weighted_score, total_weight = totals.get(case_id, (0.0, 0.0))
+        totals[case_id] = weighted_score + score * weight, total_weight + weight
+    for case_id in required_failures:
+        totals.setdefault(case_id, (0.0, 0.0))
+    return [
+        0.0 if case_id in required_failures else score / weight
+        for case_id, (score, weight) in totals.items()
+        if case_id in required_failures or weight > 0
+    ]

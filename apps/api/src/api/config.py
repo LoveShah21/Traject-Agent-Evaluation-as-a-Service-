@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     POSTGRES_USER: str = "traject"
     POSTGRES_PASSWORD: str = "traject_secret"
     POSTGRES_DB: str = "traject"
-    DATABASE_URL: str = "postgresql+asyncpg://traject:traject_secret@localhost:5432/traject"
+    DATABASE_URL: str | None = None
 
     # ClickHouse
     CLICKHOUSE_HOST: str = "localhost"
@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     REDIS_STREAM_KEY: str = "traject:traces:stream"
     REDIS_EVAL_STREAM_KEY: str = "traject:evals:stream"
     REDIS_CONSUMER_GROUP: str = "traject_worker_group"
+    INGEST_MODE: str = "inline"  # "inline" or "queued"
 
     # Object storage (S3-compatible; MinIO locally) — DATABASE_DESIGN.md §5
     OBJECT_STORAGE_ENDPOINT: str = "http://localhost:9002"

@@ -34,19 +34,22 @@ class DatabaseManager:
 
     async def init_postgres(self):
         try:
+            dsn = settings.DATABASE_URL
             self.pg_pool = await asyncpg.create_pool(
-                user=settings.POSTGRES_USER,
-                password=settings.POSTGRES_PASSWORD,
-                database=settings.POSTGRES_DB,
-                host=settings.POSTGRES_HOST,
-                port=settings.POSTGRES_PORT,
+                **({"dsn": dsn.replace("postgresql+asyncpg://", "postgresql://", 1)} if dsn else {
+                    "user": settings.POSTGRES_USER,
+                    "password": settings.POSTGRES_PASSWORD,
+                    "database": settings.POSTGRES_DB,
+                    "host": settings.POSTGRES_HOST,
+                    "port": settings.POSTGRES_PORT,
+                }),
                 min_size=2,
                 max_size=10,
                 init=register_json_codecs,
             )
             logger.info("PostgreSQL connection pool established")
         except Exception as e:
-            logger.warning(f"PostgreSQL connection failed during startup: {e}")
+            raise RuntimeError("PostgreSQL connection failed during startup") from e
 
     def init_clickhouse(self):
         try:
@@ -59,7 +62,7 @@ class DatabaseManager:
             )
             logger.info("ClickHouse client initialized")
         except Exception as e:
-            logger.warning(f"ClickHouse connection failed during startup: {e}")
+            raise RuntimeError("ClickHouse connection failed during startup") from e
 
     async def init_redis(self):
         try:
@@ -71,15 +74,18 @@ class DatabaseManager:
             await self.redis_client.ping()
             logger.info("Redis connection established")
         except Exception as e:
-            logger.warning(f"Redis connection failed during startup: {e}")
+            raise RuntimeError("Redis connection failed during startup") from e
 
     async def close(self):
         if self.pg_pool:
             await self.pg_pool.close()
+            self.pg_pool = None
         if self.ch_client:
             self.ch_client.close()
+            self.ch_client = None
         if self.redis_client:
-            await self.redis_client.close()
+            await self.redis_client.aclose()
+            self.redis_client = None
 
 
 db_manager = DatabaseManager()
