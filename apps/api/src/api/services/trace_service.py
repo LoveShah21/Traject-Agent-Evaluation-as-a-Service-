@@ -112,7 +112,8 @@ class TraceService:
         """Returns every span stored for a trace, falling back to the current batch."""
         if db_manager.ch_client:
             res = db_manager.ch_client.query(
-                "SELECT * FROM spans WHERE trace_id = %(tid)s ORDER BY start_time ASC",
+                "SELECT * FROM spans WHERE trace_id = %(tid)s "
+                "ORDER BY if(start_time_ns > 0, start_time_ns, toInt64(toUnixTimestamp64Nano(toDateTime64(start_time, 9)))) ASC, span_id ASC",
                 parameters={"tid": trace_id},
             )
             rows = self._dedupe_spans(res.named_results())
@@ -199,7 +200,7 @@ class TraceService:
                     [
                         r.timestamp, r.trace_id, r.span_id, r.parent_span_id,
                         r.project_id, r.agent_version_id, r.span_name, r.span_kind,
-                        r.event_type, r.start_time, r.end_time, r.duration_ms,
+                        r.event_type, r.start_time, r.end_time, r.start_time_ns, r.end_time_ns, r.duration_ms,
                         r.model_provider, r.model_name, r.tool_name, r.tool_arguments,
                         r.tool_result, r.input_tokens, r.output_tokens, r.total_tokens,
                         r.estimated_cost, r.status, r.error_type, r.error_message,
@@ -210,7 +211,7 @@ class TraceService:
                 column_names = [
                     "timestamp", "trace_id", "span_id", "parent_span_id",
                     "project_id", "agent_version_id", "span_name", "span_kind",
-                    "event_type", "start_time", "end_time", "duration_ms",
+                    "event_type", "start_time", "end_time", "start_time_ns", "end_time_ns", "duration_ms",
                     "model_provider", "model_name", "tool_name", "tool_arguments",
                     "tool_result", "input_tokens", "output_tokens", "total_tokens",
                     "estimated_cost", "status", "error_type", "error_message",
@@ -392,7 +393,8 @@ class TraceService:
         spans = []
         if db_manager.ch_client:
             res = db_manager.ch_client.query(
-                "SELECT * FROM spans WHERE trace_id = %(tid)s ORDER BY timestamp ASC",
+                "SELECT * FROM spans WHERE trace_id = %(tid)s "
+                "ORDER BY if(start_time_ns > 0, start_time_ns, toInt64(toUnixTimestamp64Nano(toDateTime64(timestamp, 9)))) ASC, span_id ASC",
                 parameters={"tid": trace_id},
             )
             for row in res.named_results():

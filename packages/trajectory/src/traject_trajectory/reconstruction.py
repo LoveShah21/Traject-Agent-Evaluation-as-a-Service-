@@ -19,6 +19,13 @@ class SessionTrajectory(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
+def _event_sort_key(event: CanonicalEvent) -> tuple:
+    start_ns = event.start_time_ns
+    if not start_ns:
+        start_ns = int(round(event.timestamp.timestamp() * 1_000_000_000))
+    return (start_ns, event.end_time_ns, event.span_id)
+
+
 def reconstruct_trajectory(raw_spans: List[Dict[str, Any]]) -> SessionTrajectory:
     """Reconstructs an ordered canonical event trajectory from a collection of raw spans."""
     if not raw_spans:
@@ -50,8 +57,8 @@ def reconstruct_trajectory(raw_spans: List[Dict[str, Any]]) -> SessionTrajectory
         if not event.parent_span_id or event.parent_span_id not in span_map:
             root_events.append(event)
 
-    # Deterministic sort for roots: timestamp asc, then span_id asc
-    root_events.sort(key=lambda x: (x.timestamp, x.span_id))
+    # Deterministic sort for roots: nanosecond start time, end time, then span_id
+    root_events.sort(key=_event_sort_key)
 
     # Reconstruct flattened DFS/topological ordering with deterministic sibling sort
     ordered_events: List[CanonicalEvent] = []
@@ -65,7 +72,7 @@ def reconstruct_trajectory(raw_spans: List[Dict[str, Any]]) -> SessionTrajectory
         
         children = children_map.get(event.span_id, [])
         # Sibling deterministic sort
-        children.sort(key=lambda x: (x.timestamp, x.span_id))
+        children.sort(key=_event_sort_key)
         for child in children:
             traverse(child)
 

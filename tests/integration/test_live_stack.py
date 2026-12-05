@@ -723,3 +723,231 @@ async def test_cross_workspace_denial_on_live_stack(engineer_client, pg):
             }]
         })
         assert r_otlp.status_code == 403
+
+
+async def test_submillisecond_sibling_spans_reconstruct_in_execution_order(engineer_client, pg):
+    """Sibling tool spans <1ms apart with reverse-ordered span IDs must reconstruct in execution order."""
+    from traject_schemas.events import EventType
+    from traject_trajectory.reconstruction import reconstruct_trajectory
+
+    provisioned = await provision_project(engineer_client, "subms-order")
+    project_id = provisioned["project_id"]
+    agent_version_id = provisioned["versions"][0]
+
+    import time
+
+    trace_id = uuid.uuid4().hex
+    session_id = str(uuid.uuid4())
+    base_ns = int(time.time()) * 1_000_000_000  # exact millisecond boundary (current time)
+
+    def _attr(k: str, v: str) -> dict:
+        return {"key": k, "value": {"stringValue": v}}
+
+    otlp_payload = {
+        "resourceSpans": [{
+            "resource": {"attributes": [_attr("service.name", "subms-test")]},
+            "scopeSpans": [{
+                "spans": [
+                    {
+                        "traceId": trace_id,
+                        "spanId": "0000000000000001",
+                        "name": "agent.run",
+                        "kind": 1,
+                        "startTimeUnixNano": str(base_ns),
+                        "endTimeUnixNano": str(base_ns + 900_000),
+                        "attributes": [
+                            _attr("traject.project_id", project_id),
+                            _attr("traject.agent_version_id", agent_version_id),
+                            _attr("traject.session_id", session_id),
+                            _attr("traject.event_type", "METADATA"),
+                        ],
+                    },
+                    {
+                        "traceId": trace_id,
+                        "spanId": "fffffffffffffff3",
+                        "parentSpanId": "0000000000000001",
+                        "name": "tool.web_search",
+                        "kind": 3,
+                        "startTimeUnixNano": str(base_ns + 100_000),
+                        "endTimeUnixNano": str(base_ns + 150_000),
+                        "attributes": [
+                            _attr("traject.project_id", project_id),
+                            _attr("traject.agent_version_id", agent_version_id),
+                            _attr("traject.session_id", session_id),
+                            _attr("traject.event_type", "TOOL_CALL"),
+                            _attr("tool.name", "web_search"),
+                        ],
+                    },
+                    {
+                        "traceId": trace_id,
+                        "spanId": "fffffffffffffff2",
+                        "parentSpanId": "0000000000000001",
+                        "name": "tool.retrieval",
+                        "kind": 3,
+                        "startTimeUnixNano": str(base_ns + 200_000),
+                        "endTimeUnixNano": str(base_ns + 250_000),
+                        "attributes": [
+                            _attr("traject.project_id", project_id),
+                            _attr("traject.agent_version_id", agent_version_id),
+                            _attr("traject.session_id", session_id),
+                            _attr("traject.event_type", "TOOL_CALL"),
+                            _attr("tool.name", "retrieval"),
+                        ],
+                    },
+                    {
+                        "traceId": trace_id,
+                        "spanId": "fffffffffffffff1",
+                        "parentSpanId": "0000000000000001",
+                        "name": "tool.calculator",
+                        "kind": 3,
+                        "startTimeUnixNano": str(base_ns + 300_000),
+                        "endTimeUnixNano": str(base_ns + 350_000),
+                        "attributes": [
+                            _attr("traject.project_id", project_id),
+                            _attr("traject.agent_version_id", agent_version_id),
+                            _attr("traject.session_id", session_id),
+                            _attr("traject.event_type", "TOOL_CALL"),
+                            _attr("tool.name", "calculator"),
+                        ],
+                    },
+                ],
+            }],
+        }],
+    }
+
+    r_post = await engineer_client.post("/api/v1/traces/otlp", json=otlp_payload)
+    assert r_post.status_code in (200, 202), r_post.text
+
+    trace_row = await wait_for(
+        lambda: pg.fetchrow("SELECT * FROM tracing.traces WHERE trace_id = $1;", trace_id),
+        lambda row: row is not None and row["span_count"] >= 4,
+    )
+    assert trace_row is not None
+
+    r_get = await engineer_client.get(f"/api/v1/traces/{trace_id}")
+    assert r_get.status_code == 200
+    traj = reconstruct_trajectory(r_get.json()["spans"])
+    observed_tools = [e.tool_name for e in traj.events if e.event_type == EventType.TOOL_CALL]
+    assert observed_tools == ["web_search", "retrieval", "calculator"]
+
+
+async def test_legacy_zero_ns_and_mixed_spans_fallback(engineer_client, pg):
+    """Rows with start_time_ns=0 (including mixed old+new traces) must fall back to stored timestamps safely."""
+    import json
+    from datetime import datetime, timezone
+
+    from traject_schemas.events import EventType
+    from traject_trajectory.reconstruction import reconstruct_trajectory
+
+    provisioned = await provision_project(engineer_client, "legacy-ns")
+    project_id = provisioned["project_id"]
+    agent_version_id = provisioned["versions"][0]
+
+    trace_id = uuid.uuid4().hex
+    now_sec = int(time.time())
+    base_ns = now_sec * 1_000_000_000
+
+    def _ts_str(offset_ms: int) -> str:
+        dt = datetime.fromtimestamp(now_sec + offset_ms / 1000.0, tz=timezone.utc)
+        return dt.strftime("%Y-%m-%d %H:%M:%S.") + f"{dt.microsecond // 1000:03d}"
+
+    rows = [
+        {
+            "timestamp": _ts_str(0),
+            "trace_id": trace_id,
+            "span_id": "0000000000000001",
+            "parent_span_id": "",
+            "project_id": project_id,
+            "agent_version_id": agent_version_id,
+            "span_name": "agent.run",
+            "span_kind": "INTERNAL",
+            "event_type": "METADATA",
+            "start_time": _ts_str(0),
+            "end_time": _ts_str(900),
+            "start_time_ns": 0,
+            "end_time_ns": 0,
+            "duration_ms": 900,
+            "tool_name": "",
+            "status": "OK",
+        },
+        {
+            "timestamp": _ts_str(200),
+            "trace_id": trace_id,
+            "span_id": "fffffffffffffff3",
+            "parent_span_id": "0000000000000001",
+            "project_id": project_id,
+            "agent_version_id": agent_version_id,
+            "span_name": "tool.web_search",
+            "span_kind": "CLIENT",
+            "event_type": "TOOL_CALL",
+            "start_time": _ts_str(200),
+            "end_time": _ts_str(250),
+            "start_time_ns": base_ns + 200_000_000,
+            "end_time_ns": base_ns + 250_000_000,
+            "duration_ms": 50,
+            "tool_name": "web_search",
+            "status": "OK",
+        },
+        {
+            "timestamp": _ts_str(500),
+            "trace_id": trace_id,
+            "span_id": "0000000000000002",
+            "parent_span_id": "0000000000000001",
+            "project_id": project_id,
+            "agent_version_id": agent_version_id,
+            "span_name": "tool.calculator",
+            "span_kind": "CLIENT",
+            "event_type": "TOOL_CALL",
+            "start_time": _ts_str(500),
+            "end_time": _ts_str(550),
+            "start_time_ns": 0,
+            "end_time_ns": 0,
+            "duration_ms": 50,
+            "tool_name": "calculator",
+            "status": "OK",
+        },
+    ]
+
+    payload = "\n".join(json.dumps(r) for r in rows)
+    async with httpx.AsyncClient(timeout=10.0) as ch:
+        ins = await ch.post(
+            f"{CLICKHOUSE_URL}/?database=traject&query=INSERT%20INTO%20traject.spans%20FORMAT%20JSONEachRow",
+            content=payload,
+        )
+        assert ins.status_code == 200, ins.text
+
+    await pg.execute(
+        """
+        INSERT INTO tracing.traces (id, trace_id, project_id, agent_version_id, start_time, end_time, status, span_count, is_complete)
+        VALUES ($1, $2, $3, $4, NOW(), NOW(), 'NORMALIZED', 3, true);
+        """,
+        uuid.uuid4(), trace_id, uuid.UUID(project_id), uuid.UUID(agent_version_id),
+    )
+
+    r_get = await engineer_client.get(f"/api/v1/traces/{trace_id}")
+    assert r_get.status_code == 200
+    spans = r_get.json()["spans"]
+    assert [s["span_name"] for s in spans] == ["agent.run", "tool.web_search", "tool.calculator"]
+
+    traj = reconstruct_trajectory(spans)
+    assert [e.tool_name for e in traj.events if e.event_type == EventType.TOOL_CALL] == ["web_search", "calculator"]
+
+    # Also verify an existing legacy (start_time_ns=0) trace on the upgraded volume if present
+    async with httpx.AsyncClient(timeout=10.0) as ch:
+        q = await ch.get(
+            f"{CLICKHOUSE_URL}/",
+            params={"database": "traject", "query": "SELECT trace_id FROM traject.spans WHERE start_time_ns = 0 LIMIT 1"},
+        )
+        legacy_tid = q.text.strip()
+        if legacy_tid:
+            q_spans = await ch.get(
+                f"{CLICKHOUSE_URL}/",
+                params={
+                    "database": "traject",
+                    "query": f"SELECT * FROM traject.spans WHERE trace_id = '{legacy_tid}' FORMAT JSONEachRow",
+                },
+            )
+            legacy_rows = [json.loads(line) for line in q_spans.text.strip().splitlines() if line.strip()]
+            legacy_traj = reconstruct_trajectory(legacy_rows)
+            assert len(legacy_traj.events) == len(legacy_rows)
+            assert legacy_traj.is_complete is True

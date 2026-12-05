@@ -320,10 +320,20 @@ def collect_case_scores(results: List[dict]) -> List[float]:
     return list(collect_case_score_map(results).values())
 
 
+def pool_case_score_maps(score_maps: Sequence[dict]) -> dict:
+    """Pools per-case score maps across multiple baseline runs into a mean score per case."""
+    acc: dict = {}
+    for smap in score_maps:
+        for case_id, score in smap.items():
+            total, count = acc.get(case_id, (0.0, 0))
+            acc[case_id] = (total + float(score), count + 1)
+    return {case_id: total / count for case_id, (total, count) in acc.items() if count > 0}
+
+
 def paired_comparison(
     baseline_by_case: dict,
     candidate_by_case: dict,
-    min_effect_size: float = 0.05,
+    min_effect_size: float = 0.025,
     alpha: float = 0.05,
     resamples: int = DEFAULT_BOOTSTRAP_RESAMPLES,
 ) -> dict:

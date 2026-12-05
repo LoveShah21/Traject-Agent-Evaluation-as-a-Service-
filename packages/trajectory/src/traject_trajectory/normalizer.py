@@ -7,6 +7,46 @@ from traject_schemas.events import CanonicalEvent, EventType, SpanRecord
 from traject_schemas.otlp import parse_otlp_attributes
 
 
+def parse_timestamp_ns(ts: Any) -> int:
+    """Parses a timestamp into Unix epoch nanoseconds (int), preserving full nanosecond precision."""
+    if ts is None:
+        return 0
+    if isinstance(ts, bool):
+        return 0
+    if isinstance(ts, datetime):
+        dt = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+        return int(round(dt.timestamp() * 1_000_000_000))
+    if isinstance(ts, int):
+        if ts > 10**16:
+            return ts
+        if ts > 10**13:
+            return ts * 1_000
+        if ts > 10**10:
+            return ts * 1_000_000
+        return ts * 1_000_000_000
+    if isinstance(ts, float):
+        if ts > 1e16:
+            return int(ts)
+        if ts > 1e13:
+            return int(ts * 1_000)
+        if ts > 1e10:
+            return int(ts * 1_000_000)
+        return int(ts * 1_000_000_000)
+    if isinstance(ts, str):
+        s = ts.strip()
+        if not s:
+            return 0
+        if s.isdigit():
+            return parse_timestamp_ns(int(s))
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            dt = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            return int(round(dt.timestamp() * 1_000_000_000))
+        except Exception:
+            return 0
+    return 0
+
+
 def parse_timestamp(ts: Any) -> datetime:
     if isinstance(ts, datetime):
         return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
@@ -65,6 +105,8 @@ def parse_otlp_resource_spans(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
                 end_nano = span.get("endTimeUnixNano") or span.get("end_time_unix_nano")
                 start_time = parse_timestamp(start_nano)
                 end_time = parse_timestamp(end_nano) if end_nano else start_time
+                start_time_ns = parse_timestamp_ns(start_nano) if start_nano is not None else parse_timestamp_ns(start_time)
+                end_time_ns = parse_timestamp_ns(end_nano) if end_nano is not None else start_time_ns
                 duration_ms = max(0, int((end_time - start_time).total_seconds() * 1000))
 
                 status_obj = span.get("status", {})
@@ -80,6 +122,8 @@ def parse_otlp_resource_spans(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
                     "span_kind": str(span.get("kind", "INTERNAL")),
                     "start_time": start_time,
                     "end_time": end_time,
+                    "start_time_ns": start_time_ns,
+                    "end_time_ns": end_time_ns,
                     "duration_ms": duration_ms,
                     "attributes": merged_attrs,
                     "resource_attributes": resource_attrs,
@@ -116,6 +160,18 @@ def normalize_span_to_event(
 
     start_time = parse_timestamp(span_data.get("start_time") or span_data.get("timestamp"))
     end_time = parse_timestamp(span_data.get("end_time") or span_data.get("timestamp"))
+    raw_start_ns = (
+        span_data.get("start_time_ns")
+        or span_data.get("startTimeUnixNano")
+        or span_data.get("start_time_unix_nano")
+    )
+    raw_end_ns = (
+        span_data.get("end_time_ns")
+        or span_data.get("endTimeUnixNano")
+        or span_data.get("end_time_unix_nano")
+    )
+    start_time_ns = parse_timestamp_ns(raw_start_ns) if raw_start_ns else parse_timestamp_ns(start_time)
+    end_time_ns = parse_timestamp_ns(raw_end_ns) if raw_end_ns else parse_timestamp_ns(end_time)
     duration_ms = span_data.get("duration_ms")
     if duration_ms is None:
         duration_ms = max(0, int((end_time - start_time).total_seconds() * 1000))
@@ -201,6 +257,8 @@ def normalize_span_to_event(
         span_id=span_id,
         parent_span_id=parent_span_id,
         timestamp=start_time,
+        start_time_ns=start_time_ns,
+        end_time_ns=end_time_ns,
         event_type=event_type,
         actor=attributes.get("actor", "agent"),
         name=name,
@@ -251,6 +309,18 @@ def span_to_clickhouse_record(
 
     start_time = parse_timestamp(span_data.get("start_time") or span_data.get("timestamp"))
     end_time = parse_timestamp(span_data.get("end_time") or span_data.get("timestamp"))
+    raw_start_ns = (
+        span_data.get("start_time_ns")
+        or span_data.get("startTimeUnixNano")
+        or span_data.get("start_time_unix_nano")
+    )
+    raw_end_ns = (
+        span_data.get("end_time_ns")
+        or span_data.get("endTimeUnixNano")
+        or span_data.get("end_time_unix_nano")
+    )
+    start_time_ns = parse_timestamp_ns(raw_start_ns) if raw_start_ns else parse_timestamp_ns(start_time)
+    end_time_ns = parse_timestamp_ns(raw_end_ns) if raw_end_ns else parse_timestamp_ns(end_time)
     duration_ms = span_data.get("duration_ms")
     if duration_ms is None:
         duration_ms = max(0, int((end_time - start_time).total_seconds() * 1000))
@@ -281,6 +351,8 @@ def span_to_clickhouse_record(
         event_type=str(span_data.get("event_type") or attributes.get("traject.event_type") or "METADATA"),
         start_time=start_time,
         end_time=end_time,
+        start_time_ns=start_time_ns,
+        end_time_ns=end_time_ns,
         duration_ms=int(duration_ms),
         model_provider=str(attributes.get("gen_ai.system") or attributes.get("llm.provider") or ""),
         model_name=str(attributes.get("gen_ai.request.model") or attributes.get("llm.model") or ""),

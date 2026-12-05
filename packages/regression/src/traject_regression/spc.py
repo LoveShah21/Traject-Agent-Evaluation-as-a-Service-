@@ -204,7 +204,7 @@ def evaluate_spc_rules(
 def decide_alert(
     spc_metrics: SPCMetrics,
     paired: Dict[str, Any],
-    min_effect_size: float = 0.05,
+    min_effect_size: float = 0.025,
     consecutive_drops: int = 1,
     required_consecutive: int = 1,
 ) -> bool:

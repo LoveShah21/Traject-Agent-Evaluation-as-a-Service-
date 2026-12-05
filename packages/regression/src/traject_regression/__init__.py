@@ -29,6 +29,7 @@ from .statistics import (
     collect_case_scores,
     compare_runs,
     paired_comparison,
+    pool_case_score_maps,
     summarize_scores,
     welch_p_value,
 )
@@ -54,6 +55,7 @@ __all__ = [
     "bootstrap_mean_ci",
     "cohens_d",
     "collect_case_scores",
+    "pool_case_score_maps",
     "compare_runs",
     "summarize_scores",
     "welch_p_value",

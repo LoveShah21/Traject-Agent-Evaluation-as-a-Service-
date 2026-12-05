@@ -16,6 +16,7 @@ from traject_regression import (
     generate_csv_report,
     generate_evaluation_report,
     paired_comparison,
+    pool_case_score_maps,
 )
 from traject_schemas.serialization import json_dumps, json_loads
 
@@ -128,27 +129,41 @@ class RegressionService:
         # 3. Fetch granular results for current run
         results = await evaluation_service.get_run_results(str(run_id))
 
-        # 3b. Statistical comparison against the baseline run's per-case scores
+        # 3b. Statistical comparison against pooled per-case baseline results
         # (SYSTEM_DESIGN §12: bootstrap confidence intervals, pass-rate
         # comparison, and both statistical and practical significance).
         candidate_score_map = collect_case_score_map(results)
         candidate_case_scores = list(candidate_score_map.values())
-        baseline_results = (
-            await evaluation_service.get_run_results(str(baseline_run["id"]))
-            if baseline_run else []
-        )
-        baseline_score_map = collect_case_score_map(baseline_results)
+        pinned_baselines = [r for r in healthy_past_runs if str(r.get("run_type")) == "BASELINE"]
+        if len(pinned_baselines) >= 2:
+            pooled_baseline_runs = pinned_baselines[-30:]
+        elif baseline_run is not None and run.get("baseline_run_id"):
+            pooled_baseline_runs = [baseline_run]
+        elif healthy_past_runs:
+            pooled_baseline_runs = healthy_past_runs[-30:]
+        elif baseline_run is not None:
+            pooled_baseline_runs = [baseline_run]
+        else:
+            pooled_baseline_runs = []
+
+        pooled_results_lists = await asyncio.gather(
+            *(evaluation_service.get_run_results(str(br["id"])) for br in pooled_baseline_runs)
+        ) if pooled_baseline_runs else []
+        baseline_results = pooled_results_lists[-1] if pooled_results_lists else []
+        baseline_maps = [collect_case_score_map(res_list) for res_list in pooled_results_lists]
+        baseline_score_map = pool_case_score_maps(baseline_maps)
+        pooled_baseline_case_scores = [s for m in baseline_maps for s in m.values()]
         comparison = compare_runs(
-            baseline_scores=list(baseline_score_map.values()),
+            baseline_scores=pooled_baseline_case_scores,
             candidate_scores=candidate_case_scores,
             metric_name=METRIC_NAME,
         )
         paired_comp = paired_comparison(
             baseline_by_case=baseline_score_map,
             candidate_by_case=candidate_score_map,
-            min_effect_size=0.05,
+            min_effect_size=0.025,
         )
-        alert_fired = decide_alert(spc_metrics, paired_comp, min_effect_size=0.05)
+        alert_fired = decide_alert(spc_metrics, paired_comp, min_effect_size=0.025)
 
         # 4. Perform Root Cause Analysis only when a regression is detected
         rca_result = analyze_root_cause(

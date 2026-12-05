@@ -30,6 +30,8 @@ class CanonicalEvent(BaseModel):
     span_id: str
     parent_span_id: Optional[str] = None
     timestamp: datetime
+    start_time_ns: int = 0
+    end_time_ns: int = 0
     event_type: EventType
     actor: Optional[str] = None
     name: str
@@ -60,6 +62,8 @@ class SpanRecord(BaseModel):
     event_type: str = "METADATA"
     start_time: datetime
     end_time: datetime
+    start_time_ns: int = 0
+    end_time_ns: int = 0
     duration_ms: int
     model_provider: Optional[str] = ""
     model_name: Optional[str] = ""

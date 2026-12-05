@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS traject.spans
 
     start_time            DateTime64(3),
     end_time              DateTime64(3),
+    start_time_ns         Int64 DEFAULT 0,
+    end_time_ns           Int64 DEFAULT 0,
     duration_ms           UInt32,
 
     model_provider        LowCardinality(String),
