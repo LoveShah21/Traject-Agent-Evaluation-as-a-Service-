@@ -654,7 +654,7 @@ async def test_regression_event_carries_the_statistical_comparison(
     report = (await engineer_client.get(f"/api/v1/reports/{candidate['id']}")).json()
     stats = report["summary"]["statistics"]
     assert stats["method"] == "bootstrap+welch_t"
-    assert stats["baseline"]["count"] == len(case_keys)
+    assert stats["baseline"]["count"] == 3 * len(case_keys)
     assert stats["candidate"]["count"] == len(case_keys)
     assert stats["baseline"]["pass_rate"] == 1.0
     assert stats["candidate"]["pass_rate"] == 0.0
