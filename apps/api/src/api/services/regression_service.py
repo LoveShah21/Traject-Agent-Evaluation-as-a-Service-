@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -464,15 +465,16 @@ class RegressionService:
         metric_name: str = METRIC_NAME,
     ) -> Dict[str, Any]:
         """Compares two evaluation runs statistically and returns per-case diffs."""
-        baseline_run = await evaluation_service.get_run(str(baseline_run_id))
-        candidate_run = await evaluation_service.get_run(str(candidate_run_id))
+        baseline_run, candidate_run, baseline_results, candidate_results = await asyncio.gather(
+            evaluation_service.get_run(str(baseline_run_id)),
+            evaluation_service.get_run(str(candidate_run_id)),
+            evaluation_service.get_run_results(str(baseline_run_id)),
+            evaluation_service.get_run_results(str(candidate_run_id)),
+        )
         if not baseline_run:
             raise ValueError(f"Baseline run '{baseline_run_id}' not found")
         if not candidate_run:
             raise ValueError(f"Candidate run '{candidate_run_id}' not found")
-
-        baseline_results = await evaluation_service.get_run_results(str(baseline_run_id))
-        candidate_results = await evaluation_service.get_run_results(str(candidate_run_id))
 
         comparison = compare_runs(
             baseline_scores=collect_case_scores(baseline_results),
