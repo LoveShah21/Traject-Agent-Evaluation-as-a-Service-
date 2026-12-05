@@ -32,7 +32,7 @@ async def process_trace_stream_message(message_data: Dict[str, Any]) -> None:
             exc,
             exc_info=True,
         )
-        from api.db.session import db_manager as api_db_manager
+        from api.core.database import db_manager as api_db_manager
 
         redis_client = api_db_manager.redis_client
         if attempt < worker_settings.MAX_EVAL_RETRIES and redis_client is not None:

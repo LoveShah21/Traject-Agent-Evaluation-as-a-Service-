@@ -539,14 +539,21 @@ class EvaluationService:
         resolved_sessions = await self._resolve_session_trajectories(sessions)
 
         # Map dataset case_key -> resolved session using the traject.case_id tag,
-        # falling back to normalized input text matching for production traces.
+        # falling back to unambiguous normalized input text matching for production traces.
         session_map: Dict[str, Dict[str, Any]] = {}
-        input_session_map: Dict[str, Dict[str, Any]] = {}
+        input_session_map: Dict[str, Optional[Dict[str, Any]]] = {}
+        ambiguous_inputs: set[str] = set()
         for resolved in resolved_sessions:
             for case_id_tag in resolved["case_ids"]:
                 session_map.setdefault(case_id_tag, resolved)
             for norm_text in resolved.get("input_texts", ()):
-                input_session_map.setdefault(norm_text, resolved)
+                if norm_text in ambiguous_inputs:
+                    continue
+                if norm_text in input_session_map and input_session_map[norm_text]["id"] != resolved["id"]:
+                    input_session_map.pop(norm_text, None)
+                    ambiguous_inputs.add(norm_text)
+                else:
+                    input_session_map[norm_text] = resolved
 
         matched_session_ids: set[str] = set()
         all_results: List[Dict[str, Any]] = []

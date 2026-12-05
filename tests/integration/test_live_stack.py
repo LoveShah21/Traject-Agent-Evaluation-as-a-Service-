@@ -662,3 +662,55 @@ async def test_regression_event_carries_the_statistical_comparison(
     assert stats["is_statistically_significant"] is True
     assert stats["is_practically_significant"] is True
     assert stats["mean_delta_ci"]["resamples"] == 2000
+
+
+async def test_cross_workspace_denial_on_live_stack(engineer_client, pg):
+    import hashlib
+    import os
+
+    provisioned = await provision_project(engineer_client, "iso-a")
+    project_a = provisioned["project_id"]
+    agent_ver_a = provisioned["versions"][0]
+
+    # Create workspace B and a viewer/engineer API key scoped strictly to workspace B
+    ws_b = uuid.uuid4()
+    key_b = f"traject_ws_b_{uuid.uuid4().hex[:12]}"
+    key_hash = hashlib.sha256(key_b.encode("utf-8")).hexdigest()
+    await pg.execute(
+        "INSERT INTO identity.workspaces (id, name, slug) VALUES ($1, $2, $3);",
+        ws_b, f"Workspace B {ws_b.hex[:6]}", f"ws-b-{ws_b.hex[:6]}",
+    )
+    await pg.execute(
+        "INSERT INTO identity.api_keys (id, workspace_id, name, key_prefix, key_hash, role) "
+        "VALUES ($1, $2, $3, $4, $5, 'ENGINEER');",
+        uuid.uuid4(), ws_b, "ws-b-key", key_b[:12], key_hash,
+    )
+
+    api_url = os.environ.get("TRAJECT_API_URL", "http://api:8000")
+    async with httpx.AsyncClient(
+        base_url=api_url,
+        headers={"Authorization": f"Bearer {key_b}"},
+        timeout=15.0,
+    ) as client_b:
+        # Reading workspace A's project must fail with 403
+        r_proj = await client_b.get(f"/api/v1/projects/{project_a}/agents")
+        assert r_proj.status_code == 403
+
+        # Unfiltered project list for workspace B must not contain project A
+        r_list = await client_b.get("/api/v1/projects")
+        assert r_list.status_code == 200
+        assert all(p["id"] != project_a for p in r_list.json().get("projects", []))
+
+        # OTLP ingestion targeting workspace A's project must fail with 403
+        r_otlp = await client_b.post("/api/v1/traces/otlp", json={
+            "spans": [{
+                "trace_id": uuid.uuid4().hex,
+                "span_id": uuid.uuid4().hex[:16],
+                "name": "probe",
+                "attributes": {
+                    "traject.project_id": project_a,
+                    "traject.agent_version_id": agent_ver_a,
+                },
+            }]
+        })
+        assert r_otlp.status_code == 403
