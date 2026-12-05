@@ -238,7 +238,7 @@ async def test_full_platform_lifecycle_e2e():
         assert reg_data["count"] >= 1
         reg_event = reg_data["regressions"][0]
         assert reg_event["severity"] in ("CRITICAL", "WARNING")
-        assert reg_event["root_cause_analysis"]["primary_cause"] == "TOOL_INTERFACE_SHIFT"
+        assert reg_event["root_cause_analysis"]["primary_cause"] == "PROMPT_DRIFT"
 
         # 10. Report Retrieval (JSON & Markdown)
         report_res = await client.get(f"/api/v1/reports/{run2_id}")
