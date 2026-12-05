@@ -1,4 +1,5 @@
 """Traject Built-in Evaluators."""
+from .custom_rule_evaluator import CustomRuleEvaluator
 from .exact_match_evaluator import ExactMatchEvaluator
 from .json_schema_evaluator import JsonSchemaEvaluator
 from .latency_evaluator import LatencyEvaluator
@@ -17,9 +18,11 @@ BUILTIN_EVALUATORS = {
     "json_schema": JsonSchemaEvaluator,
     "latency": LatencyEvaluator,
     "token_cost": TokenCostEvaluator,
+    "custom_rule": CustomRuleEvaluator,
 }
 
 __all__ = [
+    "CustomRuleEvaluator",
     "ExactMatchEvaluator",
     "JsonSchemaEvaluator",
     "LatencyEvaluator",

@@ -441,3 +441,60 @@ async def test_input_match_fallback_and_schedules():
     trig = await evaluation_service.trigger_schedule(sched["id"])
     assert trig is not None
     assert trig["trigger"] == "SCHEDULED"
+
+
+@pytest.mark.asyncio
+async def test_custom_rule_evaluator_validation_and_scoring():
+    from traject_evaluator_sdk.evaluators import CustomRuleEvaluator
+
+    now = datetime.now(timezone.utc)
+    traj = SessionTrajectory(
+        trace_id="t-custom-rule",
+        is_complete=True,
+        events=[
+            CanonicalEvent(
+                event_id="e1",
+                trace_id="t-custom-rule",
+                span_id="s1",
+                timestamp=now,
+                event_type=EventType.TOOL_CALL,
+                name="tool.calculator",
+                tool_name="calculator",
+                result="42",
+                latency_ms=40,
+                tokens_in=50,
+                tokens_out=10,
+            )
+        ],
+        trajectory_hash="h_cr",
+        total_spans=1,
+    )
+
+    ev_pass = CustomRuleEvaluator({
+        "rules": [
+            {"field": "tool_names", "op": "contains", "value": "calculator"},
+            {"field": "error_count", "op": "eq", "value": 0},
+            {"field": "total_latency_ms", "op": "lte", "value": 100},
+        ]
+    })
+    res_pass = await ev_pass.evaluate(traj)
+    assert res_pass.status == ResultStatus.PASSED
+    assert res_pass.score == 1.0
+
+    ev_fail = CustomRuleEvaluator({
+        "rules": [
+            {"field": "tool_names", "op": "contains", "value": "calculator"},
+            {"field": "total_latency_ms", "op": "lte", "value": 10},
+        ]
+    })
+    res_fail = await ev_fail.evaluate(traj)
+    assert res_fail.status == ResultStatus.FAILED
+    assert res_fail.score == 0.5
+
+    # Rejects arbitrary/unsupported fields or executable expressions
+    ev_invalid = CustomRuleEvaluator({
+        "rules": [{"field": "__import__('os').system('ls')", "op": "eq", "value": 1}]
+    })
+    res_invalid = await ev_invalid.evaluate(traj)
+    assert res_invalid.status == ResultStatus.ERROR
+    assert res_invalid.score is None

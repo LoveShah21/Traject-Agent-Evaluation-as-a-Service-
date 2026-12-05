@@ -82,6 +82,7 @@ class EvaluationService:
             ("JSON Schema", "Validates final output JSON structure and required keys", "DETERMINISTIC", "json_schema"),
             ("Latency Budget", "Checks session latency against configured budget", "DETERMINISTIC", "latency"),
             ("Token & Cost Budget", "Checks token usage and estimated cost against budget", "DETERMINISTIC", "token_cost"),
+            ("Custom Rule", "Validates trajectories against declarative non-executable JSON rules", "DETERMINISTIC", "custom_rule"),
             ("LLM Judge", "Model-graded evaluation against rubric criteria", "LLM_JUDGE", "llm_judge"),
         ]
         for name, desc, etype, code_ref in builtins:
