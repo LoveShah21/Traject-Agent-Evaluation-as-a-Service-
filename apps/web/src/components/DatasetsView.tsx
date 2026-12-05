@@ -255,11 +255,10 @@ export const DatasetsView: React.FC<DatasetsViewProps> = ({
                   <button
                     key={ds.id}
                     onClick={() => setSelectedDatasetId(ds.id)}
-                    className={`w-full text-left p-3.5 rounded-xl border transition-all ${
-                      isSelected
+                    className={`w-full text-left p-3.5 rounded-xl border transition-all ${isSelected
                         ? "bg-indigo-600/15 border-indigo-500/40 text-white shadow-sm"
                         : "bg-slate-900/40 border-slate-800/80 hover:bg-slate-800/40 text-slate-300"
-                    }`}
+                      }`}
                   >
                     <div className="font-bold text-xs">{ds.name}</div>
                     <div className="text-[11px] text-slate-400 mt-1">

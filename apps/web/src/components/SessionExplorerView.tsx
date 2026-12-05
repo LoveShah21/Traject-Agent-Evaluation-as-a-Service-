@@ -93,11 +93,10 @@ export const SessionExplorerView: React.FC<SessionExplorerViewProps> = ({ sessio
                 <button
                   key={session.id}
                   onClick={() => setSelectedSessionId(session.id)}
-                  className={`w-full text-left p-3.5 rounded-xl border transition-all ${
-                    isSelected
+                  className={`w-full text-left p-3.5 rounded-xl border transition-all ${isSelected
                       ? "bg-indigo-600/15 border-indigo-500/40 shadow-sm text-white"
                       : "bg-slate-900/40 border-slate-800/80 hover:bg-slate-800/40 text-slate-300"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-semibold text-slate-200">

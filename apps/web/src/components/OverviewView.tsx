@@ -45,7 +45,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const avgScore =
     completedRuns.length > 0
       ? completedRuns.reduce((acc, r) => acc + Number(r.overall_score || 0), 0) /
-        completedRuns.length
+      completedRuns.length
       : null;
 
   const sessionDurationsMs = sessions
@@ -199,13 +199,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       </td>
                       <td className="py-3">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            run.is_regression
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${run.is_regression
                               ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
                               : run.status === "FAILED"
-                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                              : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          }`}
+                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                            }`}
                         >
                           {run.is_regression ? "REGRESSED" : run.status}
                         </span>

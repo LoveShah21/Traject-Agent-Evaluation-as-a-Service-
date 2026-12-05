@@ -81,19 +81,17 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                   <button
                     key={r.id}
                     onClick={() => setSelectedEventId(r.id)}
-                    className={`w-full text-left p-3.5 rounded-xl border transition-all ${
-                      isSelected
+                    className={`w-full text-left p-3.5 rounded-xl border transition-all ${isSelected
                         ? "bg-rose-950/20 border-rose-500/50 text-white shadow-sm"
                         : "bg-slate-900/40 border-slate-800/80 hover:bg-slate-800/40 text-slate-300"
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          r.severity === "CRITICAL"
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${r.severity === "CRITICAL"
                             ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
                             : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                        }`}
+                          }`}
                       >
                         {r.severity}
                       </span>

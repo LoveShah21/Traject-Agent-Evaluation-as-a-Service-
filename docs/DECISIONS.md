@@ -175,3 +175,25 @@ service instead of MinIO; no code change is required.
   - `/metrics` is unauthenticated alongside the health probes so an in-cluster scraper can reach it; restrict it at the ingress.
 - **Not implemented from §16 and §17**: the platform's own OpenTelemetry instrumentation (API → queue → worker → evaluator trace propagation), ClickHouse materialized views for trend queries, and hash-based caching of immutable evaluation inputs. These remain outstanding.
 - **Status**: Accepted.
+
+---
+
+## Decision 010: Asynchronous Evaluation Pipeline with Redis Streams, Retries, and Dead-Letter Queue
+- **Date**: 2026-12-05
+- **Context**: `POST /api/v1/evaluation-runs` previously executed evaluations synchronously inside the API request handler, blocking HTTP connections and risking timeouts on larger datasets.
+- **Decision**:
+  - When Redis is configured (`db_manager.redis_client`), `POST /api/v1/evaluation-runs` creates a `PENDING` run in PostgreSQL (honoring `Idempotency-Key` via migration `010_async_eval_idempotency.sql`), enqueues the job onto `REDIS_EVAL_STREAM_KEY`, and returns HTTP `202`.
+  - `apps/worker/src/worker/main.py` shares its PostgreSQL, ClickHouse, and Redis connections with `api.core.database.db_manager` and consumes both `REDIS_STREAM_KEY` and `REDIS_EVAL_STREAM_KEY` using a Redis consumer group (`REDIS_CONSUMER_GROUP`).
+  - `apps/worker/src/worker/tasks/eval_tasks.py` transitions runs from `PENDING` to `RUNNING`, and then to `COMPLETED` (after persisting regression events and report artifacts) or `FAILED`. Transient failures retry up to `MAX_EVAL_RETRIES` (default 3) before dead-lettering to `traject:evals:dlq`.
+  - When Redis is not configured (offline unit test environments), `trigger_evaluation_run` executes inline so unit tests run without external broker dependencies.
+- **Status**: Accepted.
+
+---
+
+## Decision 011: Quay MinIO Image and Benchmark Findings on Heuristic RCA
+- **Date**: 2026-12-05
+- **Context**: Docker Hub `minio/minio:RELEASE.2024-09-13T20-26-02Z` returned pull access denied from clean environments, blocking `docker compose up`. Additionally, running the 240-trace perturbation benchmark (`benchmarks/run_benchmark.py`) surfaced real behavior of the heuristic RCA engine.
+- **Decision**:
+  - Switched `docker-compose.yml` to `quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z`.
+  - Recorded the benchmark findings transparently in `docs/BENCHMARK_REPORT.md`: trajectory reconstruction reached 100.0% (240/240), regression detection reached 87.5% (7/8 perturbed runs) with 0.0% false positives across 3 null runs, while heuristic RCA attribution accuracy was 14.3% because evidence-type counts (`wrong_tool`, `missing_event`) outweigh `prompt_hash` and `model_name` differentials in `rca.py`. Improving RCA weighting is tracked as future work rather than tuning heuristics to fit the synthetic benchmark.
+- **Status**: Accepted.

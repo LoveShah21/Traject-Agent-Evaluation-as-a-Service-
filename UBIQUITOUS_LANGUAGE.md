@@ -423,26 +423,26 @@ The following table provides the cross-layer mapping from DDD Ubiquitous Languag
 
 | Domain Term | PostgreSQL Schema & Table | ClickHouse Object | Pydantic Schema / Class | Python Package & Module |
 | :--- | :--- | :--- | :--- | :--- |
-| **Workspace** | `core.workspaces` | — | `Workspace` | `apps.api.routers.workspaces` |
-| **Project** | `core.projects` | — | `Project` | `apps.api.routers.projects` |
-| **Agent Version** | `core.agent_versions` | — | `AgentVersion` | `apps.api.routers.agents` |
-| **Raw Span** | — | `default.spans` | `SpanRecord` | `traject_schemas.events` |
-| **Trace** | `tracing.traces` | — | `Trace` | `apps.api.routers.traces` |
-| **Session** | `tracing.sessions` | — | `Session` | `apps.api.routers.sessions` |
-| **Canonical Event** | — | — | `CanonicalEvent`, `EventType` | `traject_schemas.events` |
-| **Trajectory** | — | — | `SessionTrajectory` | `traject_trajectory.reconstruction` |
-| **Trajectory Match** | — | — | `TrajectoryMatchResult`, `MatchMode` | `traject_trajectory.matcher` |
-| **Dataset Version** | `datasets.dataset_versions` | — | `DatasetVersion` | `apps.api.routers.datasets` |
-| **Dataset Case** | `datasets.dataset_cases` | — | `DatasetCase` | `apps.api.routers.datasets` |
-| **Evaluator Version**| `evaluation.evaluator_versions` | — | `EvaluatorVersion` | `apps.api.routers.evaluators` |
-| **Evaluation Run** | `evaluation.evaluation_runs` | — | `EvaluationRun` | `apps.api.routers.evaluations` |
-| **Evaluation Result**| `evaluation.evaluation_results` | — | `EvaluationResultSchema` | `traject_schemas.evaluators` |
-| **Structured Evidence**| `evaluation.evaluation_evidence` | — | `StructuredEvidence`, `EvidenceType` | `traject_schemas.evidence` |
-| **SPC Limits** | — | — | `SPCMetrics` | `traject_regression.spc` |
-| **Statistical Comp** | — | — | `ComparisonResult`, `ScoreDistribution`| `traject_regression.statistics` |
-| **Regression Event** | `regression.regression_events` | — | `RegressionEvent` | `apps.api.routers.regression` |
-| **RCA Attribution** | JSONB in `regression_events` | — | `RootCauseAnalysisResult` | `traject_regression.rca` |
-| **Report Artifact** | `regression.evaluation_reports` | — | `EvaluationReport` | `apps.api.services.storage_service` |
+| **Workspace** | `core.workspaces` | — | `Workspace` | `apps/api/src/api/services/project_service.py` |
+| **Project** | `core.projects` | — | `Project` | `apps/api/src/api/v1/projects.py` |
+| **Agent Version** | `core.agent_versions` | — | `AgentVersion` | `apps/api/src/api/v1/projects.py` |
+| **Raw Span** | — | `default.spans` | `SpanRecord` | `packages/schemas/src/traject_schemas/events.py` |
+| **Trace** | `tracing.traces` | — | `Trace` | `apps/api/src/api/v1/traces.py` |
+| **Session** | `tracing.sessions` | — | `Session` | `apps/api/src/api/v1/sessions.py` |
+| **Canonical Event** | — | — | `CanonicalEvent`, `EventType` | `packages/schemas/src/traject_schemas/events.py` |
+| **Trajectory** | — | — | `SessionTrajectory` | `packages/trajectory/src/traject_trajectory/reconstruction.py` |
+| **Trajectory Match** | — | — | `TrajectoryMatchResult`, `MatchMode` | `packages/trajectory/src/traject_trajectory/matcher.py` |
+| **Dataset Version** | `datasets.dataset_versions` | — | `DatasetVersion` | `apps/api/src/api/v1/datasets.py` |
+| **Dataset Case** | `datasets.dataset_cases` | — | `DatasetCase` | `apps/api/src/api/v1/datasets.py` |
+| **Evaluator Version**| `evaluation.evaluator_versions` | — | `EvaluatorVersion` | `apps/api/src/api/v1/evaluations.py` |
+| **Evaluation Run** | `evaluation.evaluation_runs` | — | `EvaluationRun` | `apps/api/src/api/v1/evaluations.py` |
+| **Evaluation Result**| `evaluation.evaluation_results` | — | `EvaluationResultSchema` | `packages/schemas/src/traject_schemas/evaluators.py` |
+| **Structured Evidence**| `evaluation.evaluation_evidence` | — | `StructuredEvidence`, `EvidenceType` | `packages/schemas/src/traject_schemas/evidence.py` |
+| **SPC Limits** | — | — | `SPCMetrics` | `packages/regression/src/traject_regression/spc.py` |
+| **Statistical Comp** | — | — | `ComparisonResult`, `ScoreDistribution`| `packages/regression/src/traject_regression/statistics.py` |
+| **Regression Event** | `regression.regression_events` | — | `RegressionEvent` | `apps/api/src/api/v1/regressions.py` |
+| **RCA Attribution** | JSONB in `regression_events` | — | `RootCauseAnalysisResult` | `packages/regression/src/traject_regression/rca.py` |
+| **Report Artifact** | `regression.evaluation_reports` | — | `EvaluationReport` | `apps/api/src/api/services/storage_service.py` |
 
 ---
 

@@ -131,3 +131,4 @@ export const SpcTrendChart: React.FC<SpcTrendChartProps> = ({ history }) => {
     </div>
   );
 };
+
