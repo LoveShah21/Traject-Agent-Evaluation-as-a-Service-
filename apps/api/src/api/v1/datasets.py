@@ -58,6 +58,13 @@ async def get_dataset(dataset_id: str):
     return dataset
 
 
+@router.get("/datasets/{dataset_id}/versions")
+async def list_dataset_versions(dataset_id: str):
+    """Lists all immutable versions for a dataset."""
+    versions = await dataset_service.list_dataset_versions(dataset_id)
+    return {"versions": versions, "count": len(versions)}
+
+
 @router.post("/datasets/{dataset_id}/versions", dependencies=[Depends(require_engineer)])
 async def create_dataset_version(dataset_id: UUID, req: CreateDatasetVersionRequest):
     """Publishes an immutable dataset version with its golden test cases and computes manifest_hash."""

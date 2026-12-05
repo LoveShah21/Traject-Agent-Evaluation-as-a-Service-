@@ -3,21 +3,21 @@
 import React, { useState } from "react";
 import {
   AlertTriangle,
-  CheckCircle2,
-  TrendingDown,
   Activity,
-  FileText,
   ShieldAlert,
 } from "lucide-react";
-import { RegressionEventRecord, api } from "@/lib/api";
+import { RegressionEventRecord, ScoreHistoryResponse, api } from "@/lib/api";
+import { SpcTrendChart } from "@/components/SpcTrendChart";
 
 interface RegressionAlertsViewProps {
   regressions: RegressionEventRecord[];
+  scoreHistory: ScoreHistoryResponse | null;
   onRefresh: () => void;
 }
 
 export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
   regressions,
+  scoreHistory,
   onRefresh,
 }) => {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(
@@ -35,21 +35,11 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
     onRefresh();
   };
 
-  // Mock SPC points for Shewhart Control Chart
-  const spcPoints = [
-    { run: "Run 1", score: 0.98 },
-    { run: "Run 2", score: 0.96 },
-    { run: "Run 3", score: 0.97 },
-    { run: "Run 4", score: 0.95 },
-    { run: "Run 5", score: 0.98 },
-    { run: "Run 6 (Regressed)", score: 0.68, isOut: true },
-  ];
-
   return (
     <div className="space-y-6">
       {/* Header & SPC Control Chart */}
-      <div className="p-6 rounded-2xl glass-panel">
-        <div className="flex items-center justify-between mb-4">
+      <div className="p-6 rounded-2xl glass-panel space-y-4">
+        <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-400">
               <Activity className="w-5 h-5" />
@@ -59,51 +49,24 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                 Statistical Process Control (SPC) Chart
               </h2>
               <p className="text-xs text-slate-400">
-                Shewhart 3-sigma control limits ($\bar&#123;X&#125; \pm 3\sigma$) and Western Electric anomaly detection
+                Shewhart 3-sigma control limits and Western Electric anomaly detection
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-4 text-xs font-mono">
-            <span className="text-slate-400">UCL: <b className="text-emerald-400">1.000</b></span>
-            <span className="text-slate-400">Mean ($\mu$): <b className="text-indigo-400">0.968</b></span>
-            <span className="text-slate-400">LCL: <b className="text-rose-400">0.895</b></span>
-          </div>
+          {scoreHistory && scoreHistory.points.length > 0 && (
+            <div className="flex items-center gap-4 text-xs font-mono">
+              <span className="text-slate-400">UCL: <b className="text-emerald-400">{scoreHistory.spc.ucl.toFixed(3)}</b></span>
+              <span className="text-slate-400">Mean: <b className="text-indigo-400">{scoreHistory.spc.mean.toFixed(3)}</b></span>
+              <span className="text-slate-400">LCL: <b className="text-rose-400">{scoreHistory.spc.lcl.toFixed(3)}</b></span>
+            </div>
+          )}
         </div>
 
-        {/* SVG SPC Control Chart */}
-        <div className="h-44 w-full bg-slate-950/60 rounded-xl border border-slate-800/80 p-4 relative flex items-end justify-between px-12">
-          {/* LCL Line */}
-          <div className="absolute left-12 right-12 bottom-[45%] border-b border-dashed border-rose-500/40 z-0">
-            <span className="absolute -top-4 right-0 text-[10px] font-mono text-rose-400">LCL (0.895)</span>
-          </div>
-          {/* Mean Center Line */}
-          <div className="absolute left-12 right-12 bottom-[75%] border-b border-indigo-500/30 z-0">
-            <span className="absolute -top-4 right-0 text-[10px] font-mono text-indigo-400">Center ($\mu$: 0.968)</span>
-          </div>
-
-          {/* Points */}
-          {spcPoints.map((pt, i) => {
-            const heightPct = Math.max(10, Math.min(95, (pt.score - 0.5) * 180));
-            return (
-              <div key={i} className="flex flex-col items-center gap-2 z-10">
-                <div
-                  className={`w-3.5 h-3.5 rounded-full border-2 transition-all flex items-center justify-center ${
-                    pt.isOut
-                      ? "bg-rose-500 border-white shadow-lg shadow-rose-500/50 scale-125 animate-bounce"
-                      : "bg-indigo-500 border-slate-900"
-                  }`}
-                  style={{ marginBottom: `${heightPct}px` }}
-                />
-                <span className="text-[10px] font-mono text-slate-400">{pt.run}</span>
-              </div>
-            );
-          })}
-        </div>
+        <SpcTrendChart history={scoreHistory} />
       </div>
 
       {/* Regression Alerts & Root Cause Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Alerts List (5 Cols) */}
         <div className="lg:col-span-5 rounded-2xl glass-panel p-4 flex flex-col space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold text-white uppercase tracking-wider px-2">
             <AlertTriangle className="w-4 h-4 text-rose-400" />
@@ -135,18 +98,18 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                         {r.severity}
                       </span>
                       <span className="text-xs font-mono font-bold text-rose-400">
-                        {r.score_delta > 0 ? `+${r.score_delta}` : `${r.score_delta}`} drop
+                        {r.score_delta > 0 ? `+${r.score_delta.toFixed(3)}` : r.score_delta.toFixed(3)}
                       </span>
                     </div>
 
                     <div className="text-xs font-semibold text-slate-200 mt-2">
-                      Primary Cause: {r.root_cause_analysis?.primary_cause || "TOOL_INTERFACE_SHIFT"}
+                      Primary Cause: {r.root_cause_analysis?.primary_cause || "UNKNOWN"}
                     </div>
 
                     <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between">
-                      <span>Score: {r.current_score}</span>
+                      <span>Score: {r.current_score.toFixed(3)}</span>
                       <span className={r.acknowledged ? "text-emerald-400" : "text-amber-400 font-semibold"}>
-                        {r.acknowledged ? "✓ Acknowledged" : "⚠️ Needs Action"}
+                        {r.acknowledged ? "Acknowledged" : "Needs Action"}
                       </span>
                     </div>
                   </button>
@@ -160,7 +123,6 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Diagnostic & Root Cause Deep Dive (7 Cols) */}
         <div className="lg:col-span-7 rounded-2xl glass-panel p-6">
           {selectedEvent ? (
             <div className="space-y-5">
@@ -184,7 +146,6 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                 )}
               </div>
 
-              {/* 4-Way Drift Attribution Breakdown */}
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
                   Drift Attribution Analysis
@@ -193,57 +154,55 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                   <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
                     <div className="text-[10px] text-slate-400 font-semibold">Prompt Drift</div>
                     <div className="text-base font-extrabold text-white mt-1">
-                      {((selectedEvent.root_cause_analysis?.attribution?.prompt_drift || 0) * 100).toFixed(0)}%
+                      {((selectedEvent.root_cause_analysis?.attribution?.prompt_drift ?? 0) * 100).toFixed(0)}%
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
                     <div className="text-[10px] text-slate-400 font-semibold">Model Drift</div>
                     <div className="text-base font-extrabold text-white mt-1">
-                      {((selectedEvent.root_cause_analysis?.attribution?.model_drift || 0) * 100).toFixed(0)}%
+                      {((selectedEvent.root_cause_analysis?.attribution?.model_drift ?? 0) * 100).toFixed(0)}%
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
                     <div className="text-[10px] text-slate-400 font-semibold">Tool Shift</div>
                     <div className="text-base font-extrabold text-indigo-400 mt-1">
-                      {((selectedEvent.root_cause_analysis?.attribution?.tool_shift || 0.8) * 100).toFixed(0)}%
+                      {((selectedEvent.root_cause_analysis?.attribution?.tool_shift ?? 0) * 100).toFixed(0)}%
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
                     <div className="text-[10px] text-slate-400 font-semibold">Retrieval Drift</div>
                     <div className="text-base font-extrabold text-white mt-1">
-                      {((selectedEvent.root_cause_analysis?.attribution?.retrieval_drift || 0.2) * 100).toFixed(0)}%
+                      {((selectedEvent.root_cause_analysis?.attribution?.retrieval_drift ?? 0) * 100).toFixed(0)}%
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Findings */}
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
                   Diagnostic Findings
                 </div>
                 <ul className="space-y-1 text-xs text-slate-300">
-                  {selectedEvent.root_cause_analysis?.findings?.map((f, i) => (
+                  {(selectedEvent.root_cause_analysis?.findings || []).map((f, i) => (
                     <li key={i} className="flex items-start gap-2">
-                      <span className="text-rose-400">•</span>
+                      <span className="text-rose-400">*</span>
                       <span>{f}</span>
                     </li>
-                  )) || <li>Trajectory deviated from required sequence of tool calls.</li>}
+                  ))}
                 </ul>
               </div>
 
-              {/* Suggested Actions */}
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
                   Recommended Actions
                 </div>
                 <ul className="space-y-1 text-xs text-slate-300">
-                  {selectedEvent.root_cause_analysis?.suggested_actions?.map((a, i) => (
+                  {(selectedEvent.root_cause_analysis?.suggested_actions || []).map((a, i) => (
                     <li key={i} className="flex items-start gap-2">
-                      <span className="text-emerald-400">✓</span>
+                      <span className="text-emerald-400">+</span>
                       <span>{a}</span>
                     </li>
-                  )) || <li>Inspect tool routing logic and enforce policy retrieval prerequisite.</li>}
+                  ))}
                 </ul>
               </div>
             </div>

@@ -8,6 +8,7 @@ from traject_regression import (
     analyze_root_cause,
     collect_case_scores,
     compare_runs,
+    compute_spc_limits,
     evaluate_spc_rules,
     generate_csv_report,
     generate_evaluation_report,
@@ -502,6 +503,55 @@ class RegressionService:
             "candidate_run": candidate_run,
             "comparison": comparison.model_dump(),
             "case_diffs": case_diffs,
+        }
+
+    async def get_score_history(
+        self,
+        project_id: Optional[UUID] = None,
+        agent_version_id: Optional[UUID] = None,
+        dataset_version_id: Optional[UUID] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Returns chronological completed run scores with Shewhart SPC control limits."""
+        runs = await evaluation_service.list_runs(
+            project_id=project_id,
+            agent_version_id=agent_version_id,
+        )
+        completed = [
+            r for r in runs
+            if str(r.get("status")) == "COMPLETED"
+            and r.get("overall_score") is not None
+            and (dataset_version_id is None or str(r.get("dataset_version_id")) == str(dataset_version_id))
+        ]
+        completed.sort(key=lambda r: str(r.get("completed_at") or r.get("created_at")))
+        if limit > 0:
+            completed = completed[-limit:]
+
+        scores = [float(r["overall_score"]) for r in completed]
+        overall_spc = compute_spc_limits(scores)
+        points: List[Dict[str, Any]] = []
+        for idx, r in enumerate(completed):
+            prior_scores = scores[:idx]
+            point_spc = compute_spc_limits(prior_scores) if prior_scores else overall_spc
+            points.append({
+                "run_id": str(r["id"]),
+                "name": r.get("name"),
+                "agent_version_id": str(r.get("agent_version_id")),
+                "dataset_version_id": str(r.get("dataset_version_id")),
+                "overall_score": float(r["overall_score"]),
+                "is_regression": bool(r.get("is_regression", False)),
+                "created_at": str(r.get("created_at")),
+                "completed_at": str(r.get("completed_at")) if r.get("completed_at") else None,
+                "ucl": point_spc.ucl,
+                "lcl": point_spc.lcl,
+                "center_line": point_spc.center_line,
+                "mean": point_spc.mean,
+            })
+
+        return {
+            "points": points,
+            "count": len(points),
+            "spc": overall_spc.model_dump(),
         }
 
 

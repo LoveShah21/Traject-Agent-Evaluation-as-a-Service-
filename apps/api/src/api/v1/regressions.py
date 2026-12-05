@@ -55,6 +55,22 @@ async def acknowledge_regression(event_id: str, req: Optional[AcknowledgeRequest
     return updated
 
 
+@router.get("/score-history")
+async def get_score_history(
+    project_id: Optional[UUID] = Query(None),
+    agent_version_id: Optional[UUID] = Query(None),
+    dataset_version_id: Optional[UUID] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Returns chronological run scores with Shewhart SPC control limits for trend charts."""
+    return await regression_service.get_score_history(
+        project_id=project_id,
+        agent_version_id=agent_version_id,
+        dataset_version_id=dataset_version_id,
+        limit=limit,
+    )
+
+
 @router.get("/alerts")
 async def list_alerts(
     project_id: Optional[UUID] = Query(None),

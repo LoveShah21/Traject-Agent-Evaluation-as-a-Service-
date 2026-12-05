@@ -541,12 +541,13 @@ class EvaluationService:
             },
         )
 
-        # Mark run COMPLETED (Immutable once written per PRD §8)
+        # Persist score & timestamps before regression analysis; mark COMPLETED after
+        # regression events and report artifacts are persisted so polling clients
+        # never observe COMPLETED before reports/alerts exist.
         if db_manager.pg_pool:
             async with db_manager.pg_pool.acquire() as conn:
                 await conn.execute("""
                     UPDATE evaluation.evaluation_runs SET
-                        status = 'COMPLETED',
                         overall_score = $1,
                         started_at = $2,
                         completed_at = $3
@@ -555,7 +556,6 @@ class EvaluationService:
         else:
             run_record = _MEM_RUNS.get(str(run_id), {})
             run_record.update({
-                "status": "COMPLETED",
                 "overall_score": overall_score,
                 "started_at": start_time.isoformat(),
                 "completed_at": end_time.isoformat()
@@ -568,6 +568,15 @@ class EvaluationService:
             await regression_service.analyze_and_report_run(run_id)
         except Exception as e:
             logger.warning(f"Regression analysis error for run {run_id}: {e}")
+
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE evaluation.evaluation_runs SET status = 'COMPLETED' WHERE id = $1;",
+                    run_id,
+                )
+        else:
+            _MEM_RUNS.get(str(run_id), {})["status"] = "COMPLETED"
 
         # Regression analysis can set is_regression on the run, so return the
         # persisted row rather than the pre-analysis snapshot.

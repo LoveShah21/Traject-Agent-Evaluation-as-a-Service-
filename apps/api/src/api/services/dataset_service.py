@@ -135,6 +135,24 @@ class DatasetService:
         ]
         return res
 
+    async def list_dataset_versions(self, dataset_id: str) -> List[Dict[str, Any]]:
+        """Lists immutable versions for a dataset."""
+        if db_manager.pg_pool:
+            async with db_manager.pg_pool.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT v.*,
+                           (SELECT count(*) FROM datasets.dataset_cases c WHERE c.dataset_version_id = v.id) AS case_count
+                    FROM datasets.dataset_versions v
+                    WHERE v.dataset_id = $1
+                    ORDER BY v.version DESC;
+                """, UUID(dataset_id))
+                return [dict(r) for r in rows]
+        return sorted(
+            [v for v in _MEM_DATASET_VERSIONS.values() if str(v.get("dataset_id")) == str(dataset_id)],
+            key=lambda v: v.get("version", 0),
+            reverse=True,
+        )
+
     async def get_version_cases(self, version_id: str) -> List[Dict[str, Any]]:
         """Lists cases for a dataset version."""
         if db_manager.pg_pool:

@@ -50,6 +50,13 @@ async def create_project(req: CreateProjectRequest):
     return project
 
 
+@router.get("/projects/{project_id}/agents")
+async def list_agents(project_id: UUID):
+    """Lists agents under a project."""
+    agents = await project_service.list_agents(project_id=project_id)
+    return {"agents": agents, "count": len(agents)}
+
+
 @router.post("/projects/{project_id}/agents", dependencies=[Depends(require_engineer)])
 async def create_agent(project_id: UUID, req: CreateAgentRequest):
     """Creates an agent under a project."""
@@ -59,6 +66,13 @@ async def create_agent(project_id: UUID, req: CreateAgentRequest):
         description=req.description
     )
     return agent
+
+
+@router.get("/agents/{agent_id}/versions")
+async def list_agent_versions(agent_id: UUID):
+    """Lists versions for an agent."""
+    versions = await project_service.list_agent_versions(agent_id=agent_id)
+    return {"versions": versions, "count": len(versions)}
 
 
 @router.post("/agents/{agent_id}/versions", dependencies=[Depends(require_engineer)])
