@@ -905,8 +905,9 @@ async def run_benchmark(live_stack: bool = False) -> None:
         "",
     ])
 
-    REPORT_PATH.write_text("\n".join(lines), encoding="utf-8")
-    print(f"Benchmark complete ({'live-stack' if live_stack else 'in-memory'}). Wrote {REPORT_PATH} ({total_traces} traces, {total_spans} spans).")
+    out_report = REPORT_PATH if live_stack else (ROOT_DIR / "docs" / "BENCHMARK_REPORT.inmemory.md")
+    out_report.write_text("\n".join(lines), encoding="utf-8")
+    print(f"Benchmark complete ({'live-stack' if live_stack else 'in-memory'}). Wrote {out_report} ({total_traces} traces, {total_spans} spans).")
 
 
 async def run_dev_only_live() -> None:

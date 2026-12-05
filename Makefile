@@ -63,4 +63,4 @@ build:
 	docker compose build
 
 benchmark:
-	python benchmarks/run_benchmark.py
+	python benchmarks/run_benchmark.py --live-stack

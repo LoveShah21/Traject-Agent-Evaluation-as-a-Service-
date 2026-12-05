@@ -61,6 +61,15 @@ Metadata fields set per perturbation: `prompt_change` -> `prompt_hash`, `model_s
 | `TOOL_INTERFACE_SHIFT` | 0 | 0 | 3 | 14 | 0 | 3/17 (17.6%) |
 | `RETRIEVAL_DRIFT` | 0 | 0 | 0 | 17 | 0 | 17/17 (100.0%) |
 
+> **Experimental Attribution Audit (`rca.py`):** Attribution is **experimental** (and achieves `3/17` (`17.6%`) on detected `tool_schema_change` regressions). In evidence-only mode, `analyze_root_cause` inspects failing cases (`status == "FAILED" or score < 0.7`, excluding `SKIPPED` and `None` scores) and reads `evidence_type`, `message`, and `field_path`:
+> - `WRONG_TOOL` -> `MODEL_DRIFT` (`0.30` weight per failure rate)
+> - `MISSING_EVENT` or `WRONG_ORDER` -> `PROMPT_DRIFT` (`0.55`)
+> - Keyword scan on `message + field_path` for `"retrieval"`, `"stale_archive"`, `"corpus"`, `"0 chunks"` -> `RETRIEVAL_DRIFT` (`0.55`)
+> - `CONSTRAINT_VIOLATION`, `INVALID_ARGUMENTS`, or `SCHEMA_VIOLATION` -> `TOOL_INTERFACE_SHIFT` (`0.55`)
+> - `RUBRIC_MISMATCH` or `LOW_CONFIDENCE` -> `MODEL_DRIFT` (`0.55`)
+>
+> Note that `"stale_archive"` and `"0 chunks"` (and the `"retrieval"`/`"corpus"` match on `RetrievalEmptyError` / `retrieval`) are strings unique to the reference agent's `RETRIEVAL_CORPUS_CHANGE` perturbation (`stale_archive_v0`, `RetrievalEmptyError: collection stale_archive_v0 returned 0 chunks`), and because the keyword scan runs before `CONSTRAINT_VIOLATION`, tool-schema errors on the `retrieval` step are misclassified as `RETRIEVAL_DRIFT` (`14/17`).
+
 ## 6. Charts
 
 ![Benchmark Scores](charts/benchmark_scores.svg)
