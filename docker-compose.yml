@@ -19,6 +19,7 @@ services:
       - ./infra/postgres/migrations/006_phase3_report_object_storage.sql:/docker-entrypoint-initdb.d/06_migration.sql:ro
       - ./infra/postgres/migrations/007_phase5_api_keys_rbac.sql:/docker-entrypoint-initdb.d/07_migration.sql:ro
       - ./infra/postgres/migrations/008_phase9_schema_reconciliation.sql:/docker-entrypoint-initdb.d/08_migration.sql:ro
+      - ./infra/postgres/migrations/009_skipped_evaluation_sessions.sql:/docker-entrypoint-initdb.d/09_migration.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traject -d traject"]
@@ -63,7 +64,7 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:RELEASE.2024-09-13T20-26-02Z
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
     container_name: traject-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
