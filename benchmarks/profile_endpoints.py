@@ -19,8 +19,14 @@ async def main() -> None:
     ) as client:
         projects = (await client.get("/api/v1/projects")).raise_for_status().json().get("projects", [])
         project_id = projects[0]["id"] if projects else "00000000-0000-0000-0000-000000000001"
-        runs = (await client.get(f"/api/v1/evaluation-runs?project_id={project_id}")).raise_for_status().json().get("runs", [])
-        completed = [r for r in runs if r.get("status") == "COMPLETED"]
+        completed = []
+        for proj in reversed(projects):
+            runs = (await client.get(f"/api/v1/evaluation-runs?project_id={proj['id']}")).raise_for_status().json().get("runs", [])
+            cand_completed = [r for r in runs if r.get("status") == "COMPLETED"]
+            if len(cand_completed) >= 2:
+                project_id = proj["id"]
+                completed = cand_completed
+                break
 
         endpoints = [
             ("GET /api/v1/projects", "GET", "/api/v1/projects", None),
