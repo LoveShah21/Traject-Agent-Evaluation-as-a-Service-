@@ -498,3 +498,52 @@ async def test_custom_rule_evaluator_validation_and_scoring():
     res_invalid = await ev_invalid.evaluate(traj)
     assert res_invalid.status == ResultStatus.ERROR
     assert res_invalid.score is None
+
+
+@pytest.mark.asyncio
+async def test_harmless_variants_pass_while_real_failures_penalized():
+    now = datetime.now(timezone.utc)
+    # Harmless: transient error on web_search recovered on retry + cache_lookup + search_web alias
+    harmless_traj = SessionTrajectory(
+        trace_id="t-harmless",
+        is_complete=True,
+        events=[
+            CanonicalEvent(
+                event_id="e1", trace_id="t-harmless", span_id="s1", timestamp=now,
+                event_type=EventType.TOOL_CALL, name="tool.cache_lookup", tool_name="cache_lookup",
+                metadata={"status": "OK"},
+            ),
+            CanonicalEvent(
+                event_id="e2", trace_id="t-harmless", span_id="s2", timestamp=now,
+                event_type=EventType.TOOL_CALL, name="tool.web_search", tool_name="web_search",
+                error="TransientTimeout", metadata={"status": "ERROR"},
+            ),
+            CanonicalEvent(
+                event_id="e3", trace_id="t-harmless", span_id="s3", timestamp=now,
+                event_type=EventType.TOOL_CALL, name="tool.search_web", tool_name="search_web",
+                metadata={"status": "OK"},
+            ),
+            CanonicalEvent(
+                event_id="e4", trace_id="t-harmless", span_id="s4", timestamp=now,
+                event_type=EventType.TOOL_CALL, name="tool.calculator", tool_name="calculator",
+                metadata={"status": "OK"},
+            ),
+        ],
+        trajectory_hash="h_hl",
+        total_spans=4,
+    )
+    sem_res = TrajectoryMatcher(mode=MatchMode.SEMANTIC).match(
+        harmless_traj, expected_trajectory=[{"tool": "web_search"}, {"tool": "calculator"}]
+    )
+    assert sem_res.score == 1.0
+    assert sem_res.status == ResultStatus.PASSED
+
+    tool_res = await ToolCorrectnessEvaluator().evaluate(harmless_traj)
+    assert tool_res.score == 1.0
+    assert tool_res.status == ResultStatus.PASSED
+
+    # Real unrecovered failure must still be penalized
+    real_fail = _create_mock_trajectory(["web_search", "calculator"], with_error=True)
+    fail_tool_res = await ToolCorrectnessEvaluator().evaluate(real_fail)
+    assert fail_tool_res.score < 1.0
+    assert fail_tool_res.status == ResultStatus.FAILED

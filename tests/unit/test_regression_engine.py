@@ -311,3 +311,34 @@ def test_detector_zero_variance_min_sample_sustained_and_bounded_stats():
     comp = compare_runs([1.0, 0.95, 1.0, 0.92, 0.98], [0.65, 0.70, 0.60, 0.72, 0.68])
     assert comp.nonparametric_p_value is not None
     assert comp.nonparametric_p_value < 0.05
+
+
+def test_paired_alert_decision_and_no_rca_on_non_regression():
+    from traject_regression import (
+        analyze_root_cause,
+        decide_alert,
+        evaluate_spc_rules,
+        paired_comparison,
+    )
+
+    base_map = {f"c{i}": 1.0 for i in range(20)}
+    # Only 1 of 20 cases has a tiny dip -> not statistically significant & < 0.05 effect size
+    cand_noise = {f"c{i}": (0.7 if i == 0 else 1.0) for i in range(20)}
+    paired_noise = paired_comparison(base_map, cand_noise, min_effect_size=0.05)
+    spc = evaluate_spc_rules(0.985, [1.0, 1.0, 1.0])
+    assert decide_alert(spc, paired_noise, min_effect_size=0.05) is False
+
+    # Genuine drop across multiple cases -> statistically & practically significant
+    cand_drop = {f"c{i}": (0.6 if i < 6 else 1.0) for i in range(20)}
+    paired_drop = paired_comparison(base_map, cand_drop, min_effect_size=0.05)
+    spc_drop = evaluate_spc_rules(0.88, [1.0, 1.0, 1.0])
+    assert decide_alert(spc_drop, paired_drop, min_effect_size=0.05) is True
+
+    # No regression -> RCA must return NONE
+    no_rca = analyze_root_cause(
+        current_run={"id": "r1"},
+        baseline_run={"id": "r0"},
+        current_results=[],
+        is_regression=False,
+    )
+    assert no_rca.primary_cause == "NONE"

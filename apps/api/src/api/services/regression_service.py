@@ -7,12 +7,15 @@ from uuid import UUID, uuid4
 from traject_regression import (
     EvaluationReportOutput,
     analyze_root_cause,
+    collect_case_score_map,
     collect_case_scores,
     compare_runs,
     compute_spc_limits,
+    decide_alert,
     evaluate_spc_rules,
     generate_csv_report,
     generate_evaluation_report,
+    paired_comparison,
 )
 from traject_schemas.serialization import json_dumps, json_loads
 
@@ -128,18 +131,26 @@ class RegressionService:
         # 3b. Statistical comparison against the baseline run's per-case scores
         # (SYSTEM_DESIGN §12: bootstrap confidence intervals, pass-rate
         # comparison, and both statistical and practical significance).
-        candidate_case_scores = collect_case_scores(results)
+        candidate_score_map = collect_case_score_map(results)
+        candidate_case_scores = list(candidate_score_map.values())
         baseline_results = (
             await evaluation_service.get_run_results(str(baseline_run["id"]))
             if baseline_run else []
         )
+        baseline_score_map = collect_case_score_map(baseline_results)
         comparison = compare_runs(
-            baseline_scores=collect_case_scores(baseline_results),
+            baseline_scores=list(baseline_score_map.values()),
             candidate_scores=candidate_case_scores,
             metric_name=METRIC_NAME,
         )
+        paired_comp = paired_comparison(
+            baseline_by_case=baseline_score_map,
+            candidate_by_case=candidate_score_map,
+            min_effect_size=0.05,
+        )
+        alert_fired = decide_alert(spc_metrics, paired_comp, min_effect_size=0.05)
 
-        # 4. Perform Root Cause Analysis
+        # 4. Perform Root Cause Analysis only when a regression is detected
         rca_result = analyze_root_cause(
             current_run=run,
             baseline_run=baseline_run,
@@ -150,6 +161,7 @@ class RegressionService:
                 await project_service.get_agent_version(baseline_run["agent_version_id"])
                 if baseline_run else None
             ),
+            is_regression=alert_fired,
         )
 
         # 5. Generate Markdown and JSON Evaluation Report
@@ -158,7 +170,8 @@ class RegressionService:
             baseline_run=baseline_run,
             results=results,
             spc_metrics=spc_metrics,
-            rca_result=rca_result
+            rca_result=rca_result,
+            is_regression_override=alert_fired,
         )
 
         # 6. If Regression Detected, persist regression event

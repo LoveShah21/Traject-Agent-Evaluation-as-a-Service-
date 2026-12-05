@@ -13,6 +13,7 @@ from .report import (
 from .spc import (
     SPCMetrics,
     compute_spc_limits,
+    decide_alert,
     evaluate_cusum,
     evaluate_ewma,
     evaluate_spc_rules,
@@ -24,8 +25,10 @@ from .statistics import (
     bootstrap_delta_ci,
     bootstrap_mean_ci,
     cohens_d,
+    collect_case_score_map,
     collect_case_scores,
     compare_runs,
+    paired_comparison,
     summarize_scores,
     welch_p_value,
 )

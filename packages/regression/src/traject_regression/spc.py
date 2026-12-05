@@ -199,3 +199,25 @@ def evaluate_spc_rules(
     spc.severity = severity
 
     return spc
+
+
+def decide_alert(
+    spc_metrics: SPCMetrics,
+    paired: Dict[str, Any],
+    min_effect_size: float = 0.05,
+    consecutive_drops: int = 1,
+    required_consecutive: int = 1,
+) -> bool:
+    """Combines SPC control signals with paired statistical significance and minimum effect size."""
+    if consecutive_drops < required_consecutive:
+        return False
+    matched = int(paired.get("matched_cases", 0))
+    if matched >= 2:
+        # Require BOTH paired statistical significance AND minimum practical effect size,
+        # plus at least one SPC/threshold signal (or an unmistakable >= 2*min_effect_size drop).
+        stat_ok = bool(paired.get("is_statistically_significant"))
+        prac_ok = float(paired.get("mean_delta", 0.0)) <= -abs(min_effect_size)
+        return stat_ok and prac_ok and (
+            spc_metrics.is_out_of_control or float(paired.get("mean_delta", 0.0)) <= -(2.0 * abs(min_effect_size))
+        )
+    return bool(spc_metrics.is_out_of_control)

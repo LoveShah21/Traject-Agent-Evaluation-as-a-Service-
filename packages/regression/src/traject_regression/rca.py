@@ -25,9 +25,20 @@ def analyze_root_cause(
     current_results: List[Dict[str, Any]],
     baseline_results: Optional[List[Dict[str, Any]]] = None,
     agent_version_current: Optional[Dict[str, Any]] = None,
-    agent_version_baseline: Optional[Dict[str, Any]] = None
+    agent_version_baseline: Optional[Dict[str, Any]] = None,
+    is_regression: bool = True,
 ) -> RootCauseAnalysisResult:
     """PRD §11: Diagnoses root cause of regression across prompt, model, tool, and retrieval dimensions."""
+    if not is_regression:
+        return RootCauseAnalysisResult(
+            primary_cause="NONE",
+            attribution=RootCauseAttribution(),
+            summary="No regression detected; root-cause attribution not triggered.",
+            findings=[],
+            failing_cases=[],
+            suggested_actions=[],
+        )
+
     findings = []
     suggested_actions = []
     failing_cases = []
@@ -37,37 +48,9 @@ def analyze_root_cause(
     t_shift = 0.0
     r_drift = 0.0
 
-    # 1. Primary Signals: Agent Version Metadata (Prompt, Model, Tool Schema, Retrieval Corpus)
-    if agent_version_current and agent_version_baseline:
-        p_curr = agent_version_current.get("prompt_hash")
-        p_base = agent_version_baseline.get("prompt_hash")
-        if p_curr and p_base and p_curr != p_base:
-            p_drift += 0.75
-            findings.append(f"Prompt hash modified between baseline ({str(p_base)[:8]}) and current ({str(p_curr)[:8]})")
-            suggested_actions.append("Review recent system prompt / template changes in agent version")
-
-        m_curr = f"{agent_version_current.get('model_provider')}/{agent_version_current.get('model_name')}"
-        m_base = f"{agent_version_baseline.get('model_provider')}/{agent_version_baseline.get('model_name')}"
-        if m_curr != m_base:
-            m_drift += 0.75
-            findings.append(f"Underlying LLM model changed from '{m_base}' to '{m_curr}'")
-            suggested_actions.append(f"Verify if model migration to '{m_curr}' altered reasoning capability or tool calling")
-
-        t_curr = agent_version_current.get("tool_schema_hash")
-        t_base = agent_version_baseline.get("tool_schema_hash")
-        if t_curr and t_base and t_curr != t_base:
-            t_shift += 0.75
-            findings.append(f"Tool schema hash modified between baseline ({str(t_base)[:8]}) and current ({str(t_curr)[:8]})")
-            suggested_actions.append("Inspect tool parameter schemas and contract compatibility")
-
-        r_curr = agent_version_current.get("retrieval_corpus_version")
-        r_base = agent_version_baseline.get("retrieval_corpus_version")
-        if r_curr and r_base and r_curr != r_base:
-            r_drift += 0.75
-            findings.append(f"Retrieval corpus version changed from '{r_base}' to '{r_curr}'")
-            suggested_actions.append("Audit vector database indexing and retrieval corpus updates")
-
-    # 2. Secondary Signals: Bounded Evidence-Type Proportions Across Failing Results
+    # 1. Primary Signals: Behavioral Evidence Across Failing Cases
+    # (tool sequence omissions/reordering, wrong tool routing, tool/schema errors,
+    # retrieval context failures, output/rubric mismatches)
     tool_error_count = 0
     missing_tool_count = 0
     wrong_tool_count = 0
@@ -95,16 +78,19 @@ def analyze_root_cause(
                 if isinstance(ev, dict):
                     etype = ev.get("evidence_type", "")
                     msg = ev.get("message", "")
+                    fpath = ev.get("field_path", "")
                 else:
                     etype = getattr(ev, "evidence_type", "")
                     msg = getattr(ev, "message", "")
+                    fpath = getattr(ev, "field_path", "")
 
                 etype_str = str(etype).upper()
+                text_ctx = f"{msg} {fpath}".lower()
                 if "WRONG_TOOL" in etype_str:
                     wrong_tool_count += 1
                 elif "MISSING_EVENT" in etype_str or "WRONG_ORDER" in etype_str:
                     missing_tool_count += 1
-                elif "CONSTRAINT_VIOLATION" in etype_str and "retrieval" in str(msg).lower():
+                elif any(kw in text_ctx for kw in ("retrieval", "stale_archive", "corpus", "0 chunks")):
                     retrieval_mismatch_count += 1
                 elif "CONSTRAINT_VIOLATION" in etype_str or "INVALID_ARGUMENTS" in etype_str or "SCHEMA_VIOLATION" in etype_str:
                     tool_error_count += 1
@@ -112,12 +98,41 @@ def analyze_root_cause(
                     rubric_mismatch_count += 1
 
     if total_failures > 0:
-        # Secondary evidence contributes at most 0.25 per dimension so it never swamps primary version metadata.
         denom = float(total_failures)
-        t_shift += min(0.25, 0.25 * (wrong_tool_count + tool_error_count) / denom)
-        p_drift += min(0.25, 0.25 * missing_tool_count / denom)
-        r_drift += min(0.25, 0.25 * retrieval_mismatch_count / denom)
-        m_drift += min(0.25, 0.25 * rubric_mismatch_count / denom)
+        p_drift += min(0.55, 0.55 * missing_tool_count / denom)
+        m_drift += min(0.55, (0.55 * rubric_mismatch_count + 0.30 * wrong_tool_count) / denom)
+        t_shift += min(0.55, 0.55 * tool_error_count / denom)
+        r_drift += min(0.55, 0.55 * retrieval_mismatch_count / denom)
+
+    # 2. Supporting Hint: Agent Version Metadata (Prompt, Model, Tool Schema, Retrieval Corpus)
+    if agent_version_current and agent_version_baseline:
+        p_curr = agent_version_current.get("prompt_hash")
+        p_base = agent_version_baseline.get("prompt_hash")
+        if p_curr and p_base and p_curr != p_base:
+            p_drift += 0.40
+            findings.append(f"Prompt hash modified between baseline ({str(p_base)[:8]}) and current ({str(p_curr)[:8]})")
+            suggested_actions.append("Review recent system prompt / template changes in agent version")
+
+        m_curr = f"{agent_version_current.get('model_provider')}/{agent_version_current.get('model_name')}"
+        m_base = f"{agent_version_baseline.get('model_provider')}/{agent_version_baseline.get('model_name')}"
+        if m_curr != m_base:
+            m_drift += 0.40
+            findings.append(f"Underlying LLM model changed from '{m_base}' to '{m_curr}'")
+            suggested_actions.append(f"Verify if model migration to '{m_curr}' altered reasoning capability or tool calling")
+
+        t_curr = agent_version_current.get("tool_schema_hash")
+        t_base = agent_version_baseline.get("tool_schema_hash")
+        if t_curr and t_base and t_curr != t_base:
+            t_shift += 0.40
+            findings.append(f"Tool schema hash modified between baseline ({str(t_base)[:8]}) and current ({str(t_curr)[:8]})")
+            suggested_actions.append("Inspect tool parameter schemas and contract compatibility")
+
+        r_curr = agent_version_current.get("retrieval_corpus_version")
+        r_base = agent_version_baseline.get("retrieval_corpus_version")
+        if r_curr and r_base and r_curr != r_base:
+            r_drift += 0.40
+            findings.append(f"Retrieval corpus version changed from '{r_base}' to '{r_curr}'")
+            suggested_actions.append("Audit vector database indexing and retrieval corpus updates")
 
     if wrong_tool_count > 0:
         findings.append(f"{wrong_tool_count} cases failed due to WRONG_TOOL mismatch in trajectory")

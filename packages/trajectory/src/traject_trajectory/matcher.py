@@ -29,8 +29,8 @@ class TrajectoryMatchResult(BaseModel):
 
 # Common semantic tool aliases
 _TOOL_ALIASES: Dict[str, List[str]] = {
-    "web_search": ["search", "google_search", "bing_search", "internet_search", "query_search"],
-    "retrieval": ["retrieve_context", "fetch_docs", "vector_search", "kb_search", "retrieve"],
+    "web_search": ["search", "search_web", "google_search", "bing_search", "internet_search", "query_search"],
+    "retrieval": ["retrieve_context", "knowledge_lookup", "fetch_docs", "vector_search", "kb_search", "retrieve"],
     "calculator": ["calculate", "math_eval", "compute", "arithmetic_eval", "calc"],
 }
 
@@ -299,6 +299,19 @@ class TrajectoryMatcher:
         expected: List[Dict[str, Any]]
     ) -> TrajectoryMatchResult:
         """Semantic matching: uses tool alias equivalence classes and normalized argument comparison."""
+        # Collapse transient failed attempts that were subsequently retried and succeeded
+        effective_observed: List[CanonicalEvent] = []
+        for idx, ev in enumerate(observed):
+            is_err = bool(ev.error or (ev.metadata or {}).get("status") == "ERROR")
+            if is_err and any(
+                _are_tools_semantically_equivalent(ev.tool_name, later.tool_name)
+                and not (later.error or (later.metadata or {}).get("status") == "ERROR")
+                for later in observed[idx + 1:]
+            ):
+                continue
+            effective_observed.append(ev)
+        observed = effective_observed
+
         evidence: List[StructuredEvidence] = []
         obs_idx = 0
         matched = 0

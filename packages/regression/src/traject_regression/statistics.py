@@ -286,14 +286,14 @@ def compare_runs(
     )
 
 
-def collect_case_scores(results: List[dict]) -> List[float]:
-    """Calculates one weighted composite for each scored dataset case."""
+def collect_case_score_map(results: List[dict]) -> dict:
+    """Calculates one weighted composite score per dataset case, keyed by case_key or dataset_case_id."""
     totals: dict = {}
     required_failures = set()
     for idx, result in enumerate(results):
         if result.get("status") == "SKIPPED":
             continue
-        case_id = result.get("dataset_case_id") or result.get("session_id") or idx
+        case_id = str(result.get("case_key") or result.get("dataset_case_id") or result.get("session_id") or idx)
         if result.get("is_required") and result.get("status") in {"FAILED", "ERROR"}:
             required_failures.add(case_id)
         raw = result.get("score")
@@ -308,8 +308,74 @@ def collect_case_scores(results: List[dict]) -> List[float]:
         totals[case_id] = weighted_score + score * weight, total_weight + weight
     for case_id in required_failures:
         totals.setdefault(case_id, (0.0, 0.0))
-    return [
-        0.0 if case_id in required_failures else score / weight
+    return {
+        case_id: (0.0 if case_id in required_failures else score / weight)
         for case_id, (score, weight) in totals.items()
         if case_id in required_failures or weight > 0
-    ]
+    }
+
+
+def collect_case_scores(results: List[dict]) -> List[float]:
+    """Calculates one weighted composite for each scored dataset case."""
+    return list(collect_case_score_map(results).values())
+
+
+def paired_comparison(
+    baseline_by_case: dict,
+    candidate_by_case: dict,
+    min_effect_size: float = 0.05,
+    alpha: float = 0.05,
+    resamples: int = DEFAULT_BOOTSTRAP_RESAMPLES,
+) -> dict:
+    """Paired per-case comparison against a pinned baseline (Wilcoxon signed-rank + paired bootstrap CI)."""
+    common = sorted(set(baseline_by_case.keys()) & set(candidate_by_case.keys()))
+    if not common:
+        return {
+            "matched_cases": 0,
+            "mean_delta": 0.0,
+            "p_value": None,
+            "ci_lower": None,
+            "ci_upper": None,
+            "is_statistically_significant": False,
+            "is_practically_significant": False,
+        }
+
+    diffs = np.asarray([float(candidate_by_case[k]) - float(baseline_by_case[k]) for k in common], dtype=float)
+    mean_delta = round(float(np.mean(diffs)), 6)
+    non_zero = diffs[np.abs(diffs) > 1e-12]
+
+    p_value: Optional[float] = None
+    if non_zero.size == 0:
+        p_value = 1.0
+    elif diffs.size >= 2:
+        try:
+            from scipy import stats
+
+            if non_zero.size >= 6:
+                _, p_raw = stats.wilcoxon(non_zero, alternative="less")
+            else:
+                _, p_raw = stats.ttest_1samp(diffs, 0.0, alternative="less")
+            if p_raw is not None and not math.isnan(float(p_raw)):
+                p_value = round(float(p_raw), 6)
+        except Exception:
+            p_value = None
+
+    ci_lower: Optional[float] = None
+    ci_upper: Optional[float] = None
+    if diffs.size >= 2:
+        rng = np.random.default_rng(_RNG_SEED)
+        draws = rng.choice(diffs, size=(resamples, diffs.size), replace=True).mean(axis=1)
+        ci_lower = round(float(np.percentile(draws, 2.5)), 6)
+        ci_upper = round(float(np.percentile(draws, 97.5)), 6)
+
+    stat_sig = bool((p_value is not None and p_value < alpha) or (ci_upper is not None and ci_upper < 0.0))
+    prac_sig = bool(mean_delta <= -abs(min_effect_size))
+    return {
+        "matched_cases": len(common),
+        "mean_delta": mean_delta,
+        "p_value": p_value,
+        "ci_lower": ci_lower,
+        "ci_upper": ci_upper,
+        "is_statistically_significant": stat_sig,
+        "is_practically_significant": prac_sig,
+    }

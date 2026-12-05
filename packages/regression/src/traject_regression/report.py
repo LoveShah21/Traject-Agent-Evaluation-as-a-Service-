@@ -25,7 +25,8 @@ def generate_evaluation_report(
     baseline_run: Optional[Dict[str, Any]],
     results: List[Dict[str, Any]],
     spc_metrics: SPCMetrics,
-    rca_result: RootCauseAnalysisResult
+    rca_result: RootCauseAnalysisResult,
+    is_regression_override: Optional[bool] = None,
 ) -> EvaluationReportOutput:
     """Generates comprehensive structured JSON and formatted Markdown evaluation report."""
     run_id = str(run.get("id"))
@@ -43,9 +44,12 @@ def generate_evaluation_report(
     baseline_label = f"{baseline_score:.4f}" if baseline_score is not None else "N/A"
     skipped = [result for result in results if result.get("status") == "SKIPPED"]
 
-    is_regression = overall_score is not None and (
-        spc_metrics.is_out_of_control or (delta is not None and delta <= -0.05)
-    )
+    if is_regression_override is not None:
+        is_regression = overall_score is not None and bool(is_regression_override)
+    else:
+        is_regression = overall_score is not None and (
+            spc_metrics.is_out_of_control or (delta is not None and delta <= -0.05)
+        )
     severity = spc_metrics.severity if is_regression else "INFO"
 
     # 1. Build Summary JSON
