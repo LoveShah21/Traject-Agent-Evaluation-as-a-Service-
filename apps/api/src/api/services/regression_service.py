@@ -260,6 +260,7 @@ class RegressionService:
                     """, run_id)
             else:
                 _MEM_REGRESSION_EVENTS[str(event_id)] = event_record
+                run["is_regression"] = True
 
             regression_count.labels(severity=severity).inc()
             logger.warning(

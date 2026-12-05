@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -88,7 +89,8 @@ class AgentRunner:
                     "traject.agent_version_id": active_agent_ver_id,
                 }
             ):
-                time.sleep(0.002 + (perturbed["latency_jitter_ms"] / 1000.0))
+                if os.environ.get("TRAJECT_FAST_BENCHMARK") != "1":
+                    time.sleep(0.002 + (perturbed["latency_jitter_ms"] / 1000.0))
 
             # 3. Tool Execution Steps
             tool_outputs = []
@@ -111,7 +113,8 @@ class AgentRunner:
                         "traject.agent_version_id": active_agent_ver_id,
                     }
                 ) as tool_span:
-                    time.sleep(0.01)
+                    if os.environ.get("TRAJECT_FAST_BENCHMARK") != "1":
+                        time.sleep(0.01)
                     if is_simulated_error:
                         err_msg = step.get("error_message", "Simulated tool execution error")
                         tool_span.set_status(StatusCode.ERROR, description=err_msg)
@@ -177,7 +180,8 @@ class AgentRunner:
                     "traject.agent_version_id": active_agent_ver_id,
                 }
             ):
-                time.sleep(0.01)
+                if os.environ.get("TRAJECT_FAST_BENCHMARK") != "1":
+                    time.sleep(0.01)
 
             root_span.set_attribute("output.text", final_answer)
             if has_error:
