@@ -194,7 +194,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         <span className="font-mono font-bold text-indigo-300">
                           {run.overall_score !== undefined && run.overall_score !== null
                             ? `${(run.overall_score * 100).toFixed(1)}%`
-                            : "Evaluating..."}
+                            : run.status === "COMPLETED"
+                              ? "No score (skipped)"
+                              : run.status === "FAILED"
+                                ? "N/A"
+                                : "Evaluating..."}
                         </span>
                       </td>
                       <td className="py-3">

@@ -81,7 +81,7 @@ Running `benchmarks/run_benchmark.py --live-stack` executes 4,200 synthetic trac
 
 ## Documentation
 
-- [Domain Ubiquitous Language](UBIQUITOUS_LANGUAGE.md)
+- [Domain Ubiquitous Language](docs/UBIQUITOUS_LANGUAGE.md)
 - [Product Requirements Document (PRD)](docs/PRD.md)
 - [System Design Document (SDD)](docs/SYSTEM_DESIGN.md)
 - [Database Design Reference](docs/DATABASE_DESIGN.md)
