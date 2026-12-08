@@ -465,4 +465,28 @@ export const api = {
     if (!res.ok) throw new Error(`Failed to fetch report (${res.status})`);
     return await res.json();
   },
+
+  async downloadReport(
+    runId: string,
+    format: "json" | "csv"
+  ): Promise<{ content: string; filename: string; mimeType: string }> {
+    const qs = format === "csv" ? "?format=csv" : "";
+    const res = await fetch(`${API_BASE_URL}/reports/${runId}${qs}`, { headers: authHeaders() });
+    if (!res.ok) {
+      throw new Error(`Failed to download ${format.toUpperCase()} report (${res.status})`);
+    }
+    if (format === "csv") {
+      return {
+        content: await res.text(),
+        filename: `report_${runId}.csv`,
+        mimeType: "text/csv;charset=utf-8",
+      };
+    }
+    const data = await res.json();
+    return {
+      content: JSON.stringify(data, null, 2),
+      filename: `report_${runId}.json`,
+      mimeType: "application/json;charset=utf-8",
+    };
+  },
 };

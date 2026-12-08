@@ -198,34 +198,92 @@ export const SessionExplorerView: React.FC<SessionExplorerViewProps> = ({ sessio
                         </div>
                       </div>
 
-                      {isExpanded && (
-                        <div className="mt-3 pt-3 border-t border-slate-800/80 space-y-2 text-xs font-mono">
-                          {ev.arguments !== undefined && ev.arguments !== null && (
-                            <div>
-                              <span className="text-slate-500 text-[10px] uppercase font-sans font-bold">Arguments:</span>
-                              <pre className="mt-1 p-2 rounded-lg bg-slate-950 text-amber-300 overflow-x-auto text-[11px]">
-                                {JSON.stringify(ev.arguments, null, 2)}
-                              </pre>
-                            </div>
-                          )}
-                          {ev.result !== undefined && ev.result !== null && (
-                            <div>
-                              <span className="text-slate-500 text-[10px] uppercase font-sans font-bold">Output / Result:</span>
-                              <pre className="mt-1 p-2 rounded-lg bg-slate-950 text-emerald-300 overflow-x-auto text-[11px]">
-                                {typeof ev.result === "string" ? ev.result : JSON.stringify(ev.result, null, 2)}
-                              </pre>
-                            </div>
-                          )}
-                          {ev.error && (
-                            <div>
-                              <span className="text-rose-400 text-[10px] uppercase font-sans font-bold">Error:</span>
-                              <pre className="mt-1 p-2 rounded-lg bg-rose-950/30 border border-rose-500/30 text-rose-300 text-[11px]">
-                                {ev.error}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      {isExpanded && (() => {
+                        const meta = (ev.metadata || {}) as Record<string, unknown>;
+                        const hasArguments =
+                          ev.arguments !== undefined &&
+                          ev.arguments !== null &&
+                          (typeof ev.arguments !== "object" ||
+                            Array.isArray(ev.arguments) ||
+                            Object.keys(ev.arguments as Record<string, unknown>).length > 0);
+                        const promptOrInput =
+                          typeof meta["llm.prompt"] === "string"
+                            ? meta["llm.prompt"]
+                            : typeof meta["input.text"] === "string"
+                              ? meta["input.text"]
+                              : null;
+                        const outputOrResult =
+                          ev.result !== undefined && ev.result !== null
+                            ? ev.result
+                            : typeof meta["llm.response"] === "string"
+                              ? meta["llm.response"]
+                              : typeof meta["output.text"] === "string"
+                                ? meta["output.text"]
+                                : null;
+                        const modelName = typeof meta["gen_ai.request.model"] === "string" ? meta["gen_ai.request.model"] : null;
+                        const tokensIn = ev.tokens_in ?? meta["gen_ai.usage.input_tokens"];
+                        const tokensOut = ev.tokens_out ?? meta["gen_ai.usage.output_tokens"];
+                        const promptHash = typeof meta["traject.prompt_hash"] === "string" ? meta["traject.prompt_hash"] : null;
+                        return (
+                          <div className="mt-3 pt-3 border-t border-slate-800/80 space-y-2 text-xs font-mono">
+                            {(modelName || tokensIn !== undefined || tokensOut !== undefined || promptHash) && (
+                              <div className="flex flex-wrap gap-2 text-[10px] text-slate-300">
+                                {modelName && (
+                                  <span className="px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-300">
+                                    Model: {modelName}
+                                  </span>
+                                )}
+                                {(tokensIn !== undefined || tokensOut !== undefined) && (
+                                  <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                                    Tokens: {String(tokensIn ?? 0)} in / {String(tokensOut ?? 0)} out
+                                  </span>
+                                )}
+                                {promptHash && (
+                                  <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                                    Prompt: {promptHash}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {hasArguments && (
+                              <div>
+                                <span className="text-slate-500 text-[10px] uppercase font-sans font-bold">Arguments:</span>
+                                <pre className="mt-1 p-2 rounded-lg bg-slate-950 text-amber-300 overflow-x-auto text-[11px] whitespace-pre-wrap">
+                                  {JSON.stringify(ev.arguments, null, 2)}
+                                </pre>
+                              </div>
+                            )}
+                            {promptOrInput && (
+                              <div>
+                                <span className="text-slate-500 text-[10px] uppercase font-sans font-bold">
+                                  {ev.event_type === "LLM_CALL" ? "Prompt:" : "Input:"}
+                                </span>
+                                <pre className="mt-1 p-2 rounded-lg bg-slate-950 text-sky-300 overflow-x-auto text-[11px] whitespace-pre-wrap">
+                                  {promptOrInput}
+                                </pre>
+                              </div>
+                            )}
+                            {outputOrResult !== null && (
+                              <div>
+                                <span className="text-slate-500 text-[10px] uppercase font-sans font-bold">
+                                  {ev.event_type === "LLM_CALL" ? "Response:" : "Output / Result:"}
+                                </span>
+                                <pre className="mt-1 p-2 rounded-lg bg-slate-950 text-emerald-300 overflow-x-auto text-[11px] whitespace-pre-wrap">
+                                  {typeof outputOrResult === "string" ? outputOrResult : JSON.stringify(outputOrResult, null, 2)}
+                                </pre>
+                              </div>
+                            )}
+                            {ev.error && (
+                              <div>
+                                <span className="text-rose-400 text-[10px] uppercase font-sans font-bold">Error:</span>
+                                <pre className="mt-1 p-2 rounded-lg bg-rose-950/30 border border-rose-500/30 text-rose-300 text-[11px]">
+                                  {ev.error}
+                                </pre>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}

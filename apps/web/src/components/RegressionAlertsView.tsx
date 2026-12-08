@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import {
   AlertTriangle,
   Activity,
+  Download,
   ShieldAlert,
 } from "lucide-react";
 import { RegressionEventRecord, ScoreHistoryResponse, api } from "@/lib/api";
@@ -24,6 +25,8 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
     regressions.length > 0 ? regressions[0].id : null
   );
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState<"json" | "csv" | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const selectedEvent =
     regressions.find((r) => r.id === selectedEventId) || regressions[0];
@@ -33,6 +36,31 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
     await api.acknowledgeRegression(id);
     setAcknowledging(null);
     onRefresh();
+  };
+
+  const handleDownload = async (format: "json" | "csv") => {
+    if (!selectedEvent) return;
+    setDownloading(format);
+    setDownloadError(null);
+    try {
+      const { content, filename, mimeType } = await api.downloadReport(
+        selectedEvent.evaluation_run_id,
+        format
+      );
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : "Download failed");
+    } finally {
+      setDownloading(null);
+    }
   };
 
   return (
@@ -82,15 +110,15 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                     key={r.id}
                     onClick={() => setSelectedEventId(r.id)}
                     className={`w-full text-left p-3.5 rounded-xl border transition-all ${isSelected
-                        ? "bg-rose-950/20 border-rose-500/50 text-white shadow-sm"
-                        : "bg-slate-900/40 border-slate-800/80 hover:bg-slate-800/40 text-slate-300"
+                      ? "bg-rose-950/20 border-rose-500/50 text-white shadow-sm"
+                      : "bg-slate-900/40 border-slate-800/80 hover:bg-slate-800/40 text-slate-300"
                       }`}
                   >
                     <div className="flex items-center justify-between">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${r.severity === "CRITICAL"
-                            ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                            : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                          ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                          : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
                           }`}
                       >
                         {r.severity}
@@ -133,16 +161,42 @@ export const RegressionAlertsView: React.FC<RegressionAlertsViewProps> = ({
                   <span className="text-xs text-slate-400">Incident ID: {selectedEvent.id.slice(0, 13)}...</span>
                 </div>
 
-                {!selectedEvent.acknowledged && (
+                <div className="flex items-center gap-2">
                   <button
-                    onClick={() => handleAcknowledge(selectedEvent.id)}
-                    disabled={acknowledging === selectedEvent.id}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition-all"
+                    type="button"
+                    onClick={() => handleDownload("json")}
+                    disabled={downloading !== null}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition-all disabled:opacity-50"
                   >
-                    {acknowledging === selectedEvent.id ? "Acknowledging..." : "Acknowledge Alert"}
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{downloading === "json" ? "Exporting..." : "JSON"}</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => handleDownload("csv")}
+                    disabled={downloading !== null}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition-all disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{downloading === "csv" ? "Exporting..." : "CSV"}</span>
+                  </button>
+                  {!selectedEvent.acknowledged && (
+                    <button
+                      onClick={() => handleAcknowledge(selectedEvent.id)}
+                      disabled={acknowledging === selectedEvent.id}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition-all"
+                    >
+                      {acknowledging === selectedEvent.id ? "Acknowledging..." : "Acknowledge Alert"}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {downloadError && (
+                <div className="rounded-lg bg-rose-950/40 border border-rose-500/40 px-3 py-2 text-xs text-rose-300">
+                  {downloadError}
+                </div>
+              )}
 
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
