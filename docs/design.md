@@ -241,9 +241,3 @@ flowchart LR
 ```
 
 ---
-
-## 5. Quick Viva Talking Points (How to Explain This in 30 Seconds)
-
-- **If asked "Show me OOP in your project":** Point to `BaseEvaluator(ABC)` (`base.py`), the 9 subclasses in `evaluators/`, and polymorphic dispatch via `BUILTIN_EVALUATORS` in `EvaluationService`.
-- **If asked "Show me SOLID":** Point to `BUILTIN_EVALUATORS` for **OCP**, `BaseEvaluator` for **LSP/DIP**, and the separate domain services (`TraceService`, `EvaluationService`, `RegressionService`) for **SRP**.
-- **If asked "Name 3 GoF patterns you used":** **Factory/Registry** (`BUILTIN_EVALUATORS`), **Strategy** (`MatchMode` in `matcher.py` and `PerturbationType` in `perturbations.py`), **Adapter** (`normalizer.py` OTLP -> `CanonicalEvent`), and **Proxy** (`apps/web/src/app/api/v1/[...path]/route.ts`).
